@@ -1,0 +1,174 @@
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #f5f7fa;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC",
+    "Microsoft YaHei", sans-serif;
+}
+
+.app-layout {
+  height: 100vh;
+  overflow: hidden;
+}
+
+.app-sider .ant-layout-sider-children {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.event-row {
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+  padding: 14px 16px !important;
+}
+
+.event-row:hover {
+  background-color: #fafafa;
+}
+
+.markdown-preview-box {
+  background: #f8fafc;
+  border: 1px solid #e5e7eb;
+  border-radius: 10px;
+  padding: 14px 16px;
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.win-ctrl-btn {
+  width: 34px;
+  height: 30px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #595959;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.win-ctrl-btn:hover {
+  background-color: #f0f0f0;
+  color: #1f1f1f;
+}
+
+.win-ctrl-btn.win-close:hover {
+  background-color: #ff4d4f;
+  color: #ffffff;
+}
+
+/* Redesigned My Issues View (Ant Design + subtle dynamic label gradient) */
+@keyframes issueCardGradientFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+.issue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 12px;
+}
+
+.issue-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.issue-antd-card {
+  border-radius: 10px !important;
+  border-color: #dde3ec !important;
+  background-size: 220% 220% !important;
+  animation: issueCardGradientFlow 11s ease-in-out infinite;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease !important;
+}
+
+.issue-antd-card:hover {
+  border-color: #1677ff !important;
+  transform: translateY(-1px);
+}
+
+.issue-antd-card.closed {
+  opacity: 0.65;
+}
+
+.issue-card-open-hint {
+  opacity: 0.45;
+  font-size: 12px;
+  color: #595959;
+  transition: opacity 0.15s ease, color 0.15s ease;
+  flex-shrink: 0;
+}
+
+.issue-antd-card:hover .issue-card-open-hint {
+  opacity: 1;
+  color: #1677ff;
+}
+
+.issue-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.45;
+  color: #1f1f1f;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.project-checkable-tag {
+  border-radius: 9999px !important;
+  padding: 2px 10px !important;
+  border: 1px solid #d9dfe8 !important;
+  margin-inline-end: 0 !important;
+  font-size: 12px !important;
+  line-height: 20px !important;
+}
+
+.project-checkable-tag.ant-tag-checkable-checked {
+  border-color: #1677ff !important;
+}
+
+.issue-group-collapse .ant-collapse-item {
+  border: 1px solid #d6dce5 !important;
+  border-radius: 10px !important;
+  background: #ffffff !important;
+  margin-bottom: 14px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.03);
+}
+
+.issue-group-collapse .ant-collapse-header {
+  background: #ffffff !important;
+  padding: 10px 14px !important;
+  align-items: center !important;
+}
+
+.issue-group-collapse .ant-collapse-item-active .ant-collapse-header {
+  border-bottom: 1px solid #e6ebf2 !important;
+}
+
+.issue-group-collapse .ant-collapse-content {
+  background: #f8fafd !important;
+  border-top: none !important;
+}
+
+.issue-group-collapse .ant-collapse-content-box {
+  padding: 14px !important;
+}
