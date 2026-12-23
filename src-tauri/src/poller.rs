@@ -562,14 +562,20 @@ pub async fn run_single_poll(
             }
         }
 
-        // Native desktop notification if enabled and not muted
+        // Native desktop notification (Windows Action Center / Linux D-Bus / macOS Notification Center)
         if cfg.desktop.system_notification && decision == DndDecision::Send {
-            let _ = app
-                .notification()
-                .builder()
-                .title(format!("[GitLab {}] {} #{}", ev.type_label, ev.project, ev.iid))
-                .body(format!("{}\n{}", ev.title, ev.summary))
-                .show();
+            let headline = dingtalk::build_action_headline(ev);
+            let project = dingtalk::short_project_name(&ev.project);
+            let cleaned_summary = dingtalk::sanitize_markdown_images(&ev.summary);
+            let title = format!("{headline} · {project} #{}", ev.iid);
+            let body = if cleaned_summary.is_empty() || cleaned_summary == ev.title.trim() {
+                ev.title.clone()
+            } else {
+                format!("{}\n{}", ev.title, cleaned_summary)
+            };
+            if let Err(err) = send_os_notification(app, &title, &body) {
+                eprintln!("发送系统原生通知失败: {err}");
+            }
         }
     }
 
@@ -591,6 +597,15 @@ pub async fn run_single_poll(
     let _ = app.emit("status-updated", runtime.status().await);
 
     Ok(dispatched_count)
+}
+
+pub fn send_os_notification(app: &AppHandle, title: &str, body: &str) -> Result<(), String> {
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|e| format!("系统通知发送失败: {e}"))
 }
 
 fn truncate_text(s: &str, max_chars: usize) -> String {

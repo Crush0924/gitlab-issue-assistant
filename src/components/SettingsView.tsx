@@ -69,6 +69,7 @@ export const SettingsView: React.FC<Props> = ({ config, onSave }) => {
     text: string;
   } | null>(null);
   const [testingDingTalk, setTestingDingTalk] = useState(false);
+  const [testingSysNotify, setTestingSysNotify] = useState(false);
 
   useEffect(() => {
     setDraft(config);
@@ -129,6 +130,18 @@ export const SettingsView: React.FC<Props> = ({ config, onSave }) => {
       message.error(`钉钉测试失败：${err}`);
     } finally {
       setTestingDingTalk(false);
+    }
+  };
+
+  const handleTestSystemNotification = async () => {
+    setTestingSysNotify(true);
+    try {
+      await api.sendSystemNotificationTest();
+      message.success("已触发系统原生通知，请查看桌面弹窗 / 通知中心");
+    } catch (err) {
+      message.error(`系统通知发送失败：${err}`);
+    } finally {
+      setTestingSysNotify(false);
     }
   };
 
@@ -942,19 +955,29 @@ export const SettingsView: React.FC<Props> = ({ config, onSave }) => {
               <Text strong>同时发送系统原生桌面通知</Text>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  未配置钉钉机器人时也能第一时间收到桌面弹窗提醒
+                  监听到新变动时在 Windows 通知中心 / Linux 桌面弹窗 / macOS 横幅同步提醒
                 </Text>
               </div>
             </div>
-            <Switch
-              checked={draft.desktop.systemNotification}
-              onChange={(checked) =>
-                setDraft({
-                  ...draft,
-                  desktop: { ...draft.desktop, systemNotification: checked },
-                })
-              }
-            />
+            <Space>
+              <Button
+                size="small"
+                icon={<SendOutlined />}
+                loading={testingSysNotify}
+                onClick={() => void handleTestSystemNotification()}
+              >
+                测试系统通知
+              </Button>
+              <Switch
+                checked={draft.desktop.systemNotification}
+                onChange={(checked) =>
+                  setDraft({
+                    ...draft,
+                    desktop: { ...draft.desktop, systemNotification: checked },
+                  })
+                }
+              />
+            </Space>
           </div>
         </Space>
       </Card>

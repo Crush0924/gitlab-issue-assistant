@@ -179,6 +179,15 @@ async fn send_dingtalk_test(config: DingTalkConfig) -> Result<(), String> {
 }
 
 #[tauri::command]
+async fn send_system_notification_test(app: AppHandle) -> Result<(), String> {
+    poller::send_os_notification(
+        &app,
+        "🔔 GitLab Issue 助手 · 系统通知测试",
+        "监听到新的 Issue 动态时，系统将在此处弹出原生桌面通知。",
+    )
+}
+
+#[tauri::command]
 async fn fetch_my_issues(runtime: State<'_, Arc<AppRuntime>>) -> Result<MyIssuesBundle, String> {
     let cfg = runtime.config.read().await.clone();
     let client = GitLabClient::new(
@@ -383,6 +392,7 @@ pub fn run() {
             set_manual_dnd,
             test_gitlab_connection,
             send_dingtalk_test,
+            send_system_notification_test,
             fetch_my_issues,
         ])
         .run(tauri::generate_context!())

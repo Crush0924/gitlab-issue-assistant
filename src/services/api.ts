@@ -34,6 +34,8 @@ export const api = {
     }),
   sendDingTalkTest: (config: DingTalkConfig) =>
     invoke<void>("send_dingtalk_test", { config }),
+  sendSystemNotificationTest: () =>
+    invoke<void>("send_system_notification_test"),
   fetchMyIssues: () => invoke<MyIssuesBundle>("fetch_my_issues"),
   openExternalUrl: async (url: string) => {
     try {

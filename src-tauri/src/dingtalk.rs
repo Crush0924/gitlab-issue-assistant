@@ -45,7 +45,7 @@ fn clean_actor_name(actor: &str) -> String {
 }
 
 /// Extract short project name from e.g. "jh-a216/issues" -> "jh-a216"
-fn short_project_name(project: &str) -> String {
+pub(crate) fn short_project_name(project: &str) -> String {
     let trimmed = project.trim();
     if let Some(stripped) = trimmed.strip_suffix("/issues") {
         if !stripped.is_empty() {
@@ -56,7 +56,7 @@ fn short_project_name(project: &str) -> String {
 }
 
 /// Replace Markdown image tags `![alt](url)` with `[图片]` so DingTalk won't render huge broken image boxes.
-fn sanitize_markdown_images(input: &str) -> String {
+pub(crate) fn sanitize_markdown_images(input: &str) -> String {
     let mut out = String::with_capacity(input.len());
     let mut rest = input;
 
@@ -79,7 +79,7 @@ fn sanitize_markdown_images(input: &str) -> String {
     out.trim().to_string()
 }
 
-fn build_action_headline(event: &NotificationEvent) -> String {
+pub(crate) fn build_action_headline(event: &NotificationEvent) -> String {
     let actor = clean_actor_name(&event.actor);
     let has_person = !actor.is_empty() && actor != "GitLab Issue" && actor != "未知用户";
 
