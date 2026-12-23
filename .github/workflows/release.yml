@@ -5,13 +5,19 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      include_macos:
+        description: "同时打包 macOS（Apple Silicon + Intel .dmg）"
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
   prepare-release:
-    if: "!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(release):')"
+    if: "github.event_name == 'workflow_dispatch' || (!contains(github.event.head_commit.message, '[skip ci]') && !startsWith(github.event.head_commit.message, 'chore(release):'))"
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.bump.outputs.version }}
@@ -76,14 +82,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: macos-latest
-            args: "--target aarch64-apple-darwin"
-          - platform: macos-latest
-            args: "--target x86_64-apple-darwin"
-          - platform: ubuntu-22.04
-            args: ""
           - platform: windows-latest
-            args: ""
+            args: "--bundles nsis"
+          - platform: ubuntu-22.04
+            args: "--bundles deb,appimage"
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -111,8 +113,6 @@ jobs:
 
       - name: Setup Rust stable
         uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Install frontend dependencies
         run: pnpm install --frozen-lockfile
@@ -125,7 +125,58 @@ jobs:
         with:
           tagName: ${{ needs.prepare-release.outputs.tag }}
           releaseName: "GitLab Issue 助手 ${{ needs.prepare-release.outputs.tag }}"
-          releaseBody: "自动构建发布，包含 Windows (.exe / .msi)、macOS (.dmg) 与 Linux (.deb / .AppImage / .rpm) 可安装版本。"
+          releaseBody: "自动构建发布，默认包含 Windows (.exe) 与 Linux (.deb / .AppImage) 签名安装包，支持应用内一键沉浸式自动更新。"
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}
+
+  publish-macos:
+    needs: prepare-release
+    if: "github.event_name == 'workflow_dispatch' && inputs.include_macos == true && needs.prepare-release.outputs.tag != ''"
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout release tag
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.prepare-release.outputs.tag }}
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: "pnpm"
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Install frontend dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build and publish macOS installers
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        with:
+          tagName: ${{ needs.prepare-release.outputs.tag }}
+          releaseName: "GitLab Issue 助手 ${{ needs.prepare-release.outputs.tag }}"
+          releaseBody: "自动构建发布，包含 Windows (.exe)、Linux (.deb / .AppImage) 与 macOS (.dmg) 签名安装包。"
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
