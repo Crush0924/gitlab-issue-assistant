@@ -1,71 +1,73 @@
-# GitLab Issue 助手
+# GitLab Issue Assistant
 
-一款基于 **Tauri v2 + Rust + React + TypeScript + Ant Design** 开发的跨平台桌面端小工具，用于实时监听 GitLab 中与你相关的 Issue 变动，并通过 **钉钉自定义机器人** 与 **系统原生通知** 及时提醒你。
+**English** | [简体中文](./README.zh-CN.md)
 
----
-
-## 核心特性
-
-- **双通道全站监听（无需配置项目 ID）**
-  - **通道一（Todos）**：全站任意项目中只要有人 `@你` 或将 Issue 指派给你，一次请求精准捕获。
-  - **通道二（我的 Issue）**：监听「指派给我」和「我创建的」Issue，即使未 `@你`，状态变更、标签变更、指派人变更及新评论也能及时感知。
-  - **智能降噪**：自动过滤系统日志、忽略自己触发的操作、同一评论双通道合并去重、首次启动静默建基线不刷屏。
-- **清爽的钉钉 Markdown 通知卡片**
-  - 第一行直接呈现「谁干了什么」，支持加签（HMAC-SHA256）、自定义关键词、IP 白名单及 `@指定手机号`。
-  - 自动清洗内网无法加载的图片占位，自动去重重复标题。
-- **免打扰时段（Do Not Disturb）**
-  - 支持跨午夜时段（如 `20:00 - 09:00`）、按星期生效、快捷临时免打扰 1 小时。
-  - 支持三种策略：**全部静默** / **仅 `@我` 放行** / **免打扰结束后汇总补发一条**。
-- **桌面端轻量常驻**
-  - 支持 Windows / macOS / Linux，支持**开机自启**与**系统托盘后台常驻**。
-  - 内置 **通知看板** 与 **我的 Issue 看板**（按项目路径分组筛选、隐藏已关闭、支持卡片/列表切换）。
+A lightweight, cross-platform desktop app built with **Tauri v2 + Rust + React + TypeScript + Ant Design** that monitors GitLab issues relevant to you in real time and sends instant alerts via **DingTalk Custom Bot** and **native OS desktop notifications**.
 
 ---
 
-## 安装与使用
+## Features
 
-### 1. 下载安装包
-前往本仓库 [Releases](https://github.com/Crush0924/gitlab-issue-assistant/releases) 页面下载对应平台的安装包：
-- **Windows**：`.exe`（NSIS 安装包，推荐）或 `.msi`
-- **macOS**：`.dmg`（区分 Apple Silicon `aarch64` 与 Intel `x86_64`）
-- **Linux**：`.deb` / `.AppImage` / `.rpm`
-
-### 2. 快速配置
-打开软件进入 **「系统设置」**：
-1. **GitLab 连接配置**
-   - 填写 GitLab 地址（支持自建 GitLab 与 `gitlab.com`；自建内网 HTTPS 证书可勾选「允许自签名 / 内网 HTTPS 证书」）。
-   - 在 GitLab 个人设置 → `Access tokens` 新建令牌，权限仅勾选 **`read_api`** 即可，粘贴后点「测试连接」。
-2. **钉钉自定义机器人**
-   - 在钉钉群 → 群设置 → 机器人 → 添加 **自定义（Webhook）** 机器人。
-   - 安全设置推荐选择 **加签**，将 `SEC` 开头密钥与 Webhook URL 填入设置并点击「发送测试消息」验证。
-3. **免打扰与开机自启**
-   - 按需开启免打扰时段、开机自启与托盘常驻，点击底部 **「保存配置并生效」** 即可。
-
-### 3. 本地配置文件路径（多机迁移）
-所有配置均仅保存在本机，不会上传到任何第三方服务器：
-- **Windows**：`%APPDATA%\com.assistant.gitlab-issue-notifier\config.json`
-- **macOS**：`~/Library/Application Support/com.assistant.gitlab-issue-notifier/config.json`
-- **Linux**：`~/.local/share/com.assistant.gitlab-issue-notifier/config.json`
+- **Dual-Channel Global Monitoring (Zero Project ID Configuration)**
+  - **Channel 1 (Todos)**: Automatically captures any `@mention` or new issue assignment across all GitLab projects you have access to in a single API call.
+  - **Channel 2 (My Issues)**: Tracks issues assigned to you or created by you — catching state changes, label updates, assignee changes, and new human comments even when you aren't `@mentioned`.
+  - **Smart Noise Reduction**: Filters out GitLab system notes, ignores your own actions, deduplicates comments captured by both channels, and silently builds a baseline on first launch without flooding history.
+- **Clean DingTalk Markdown Cards**
+  - Clear, action-first headlines ("who did what"), supporting **HMAC-SHA256 Signing (Secret)**, **Custom Keyword**, **IP Whitelist**, and `@mobile` mentions.
+  - Automatically replaces broken intranet Markdown images with `[图片]` and suppresses duplicate titles on assignment todos.
+- **Do Not Disturb (Quiet Hours)**
+  - Supports overnight windows (e.g., `20:00 - 09:00`), weekday selection, and one-click temporary 1-hour DND.
+  - Three configurable policies: **Mute all**, **Allow `@mentions` only**, or **Send a single digest after DND ends**.
+- **Native Desktop Experience**
+  - Runs on **Windows / macOS / Linux** with **Launch at Login**, **System Tray background mode**, and **native OS notifications** (Windows Notification Center, Linux desktop popups, macOS banners).
+  - Built-in **Notification Feed** and **My Issues Board** (grouped by project path, hide-closed toggle, card/list layout switch, and live search).
 
 ---
 
-## 本地开发与构建
+## Installation & Setup
 
-### 环境要求
+### 1. Download Installer
+Download the installer for your platform from the [Releases](https://github.com/Crush0924/gitlab-issue-assistant/releases) page:
+- **Windows**: `.exe` (NSIS installer, recommended) or `.msi`
+- **macOS**: `.dmg` (Apple Silicon `aarch64` or Intel `x86_64`)
+- **Linux**: `.deb` / `.AppImage` / `.rpm`
+
+### 2. Quick Configuration
+Open the app and navigate to **Settings**:
+1. **GitLab Connection**
+   - Enter your GitLab URL (supports self-hosted instances and `gitlab.com`; check *Allow self-signed / internal HTTPS certificates* if needed).
+   - Create a Personal Access Token in GitLab (**Edit profile → Access tokens**) with only the **`read_api`** scope, paste it in, and click **Test Connection**.
+2. **DingTalk Custom Bot**
+   - In your DingTalk group: **Group Settings → Bots → Add Bot → Custom (Webhook)**.
+   - Choose **Additional Signature (Secret)** (recommended), copy the `SEC...` secret and Webhook URL into Settings, and click **Send Test Message**.
+3. **Quiet Hours & Desktop Preferences**
+   - Configure DND schedule, launch on startup, tray behavior, and native desktop notifications, then click **Save**.
+
+### 3. Local Config File Paths (Migration)
+All settings are stored locally on your machine and are never uploaded anywhere:
+- **Windows**: `%APPDATA%\com.assistant.gitlab-issue-notifier\config.json`
+- **macOS**: `~/Library/Application Support/com.assistant.gitlab-issue-notifier/config.json`
+- **Linux**: `~/.local/share/com.assistant.gitlab-issue-notifier/config.json`
+
+---
+
+## Local Development & Building
+
+### Prerequisites
 - Node.js 20+ & pnpm 10+
-- Rust 1.91+（`cargo`）
-- Linux 构建额外需要：`libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
+- Rust 1.91+ (`cargo`)
+- On Linux: `libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf`
 
-### 常用命令
+### Commands
 ```bash
-# 安装前端依赖
+# Install frontend dependencies
 pnpm install
 
-# 启动桌面端开发模式（热重载）
+# Start desktop app in dev mode (with hot reload)
 pnpm tauri dev
 
-# 构建当前平台安装包
+# Build installer for the current platform
 pnpm tauri build
 ```
 
-推送形如 `v*` 的 Git Tag 会自动触发 GitHub Actions（`.github/workflows/release.yml`）构建 Windows / macOS / Linux 三端安装包。
+Development happens on the `dev` branch. Merging `dev` into `main` automatically bumps the version, creates a new tag, builds installers for Windows / macOS / Linux, and publishes a public GitHub Release via `.github/workflows/release.yml`.
