@@ -27,6 +27,7 @@ import {
 } from "@ant-design/icons";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { check, type Update } from "@tauri-apps/plugin-updater";
 import type { AppConfig, NotificationEvent, RuntimeStatus } from "./types";
 import { api } from "./services/api";
 import { DashboardView } from "./components/DashboardView";
@@ -71,9 +72,10 @@ const DEFAULT_CONFIG: AppConfig = {
   },
   dnd: {
     enabled: true,
-    startTime: "22:00",
-    endTime: "09:00",
-    days: [1, 2, 3, 4, 5, 6, 7],
+    mode: "allow_window",
+    startTime: "09:00",
+    endTime: "20:00",
+    days: [1, 2, 3, 4, 5],
     policy: "mute_all",
   },
   desktop: {
@@ -92,6 +94,8 @@ const DEFAULT_STATUS: RuntimeStatus = {
 
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>("dashboard");
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
   const [status, setStatus] = useState<RuntimeStatus>(DEFAULT_STATUS);
   const [events, setEvents] = useState<NotificationEvent[]>([]);
@@ -145,6 +149,21 @@ export const App: React.FC = () => {
       unlistenStatus?.();
       unlistenResize?.();
     };
+  }, []);
+
+  // Silent background check for app updates 5s after launch
+  useEffect(() => {
+    const timer = window.setTimeout(async () => {
+      try {
+        const update = await check();
+        if (update) {
+          setAvailableUpdate(update);
+        }
+      } catch {
+        // Silent failure when offline or running dev build without latest.json
+      }
+    }, 5000);
+    return () => window.clearTimeout(timer);
   }, []);
 
   const handleWindowMinimize = () => {
@@ -306,11 +325,6 @@ export const App: React.FC = () => {
               icon: <IssuesCloseOutlined />,
               label: "我的 Issue",
             },
-            {
-              key: "settings",
-              icon: <SettingOutlined />,
-              label: "系统设置",
-            },
           ]}
         />
 
@@ -366,7 +380,6 @@ export const App: React.FC = () => {
             >
               <Text type="secondary">后台轮询</Text>
               <Switch
-                size="small"
                 checked={status.polling}
                 onChange={handleTogglePolling}
               />
@@ -375,11 +388,11 @@ export const App: React.FC = () => {
 
           <div style={{ fontSize: 12, padding: "0 4px" }}>
             <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <Text type="secondary">免打扰</Text>
+              <Text type="secondary">通知时段</Text>
               <Text>
                 {config.dnd.enabled
                   ? `${config.dnd.startTime}-${config.dnd.endTime}`
-                  : "已关闭"}
+                  : "全天"}
               </Text>
             </div>
             <div
@@ -431,7 +444,6 @@ export const App: React.FC = () => {
               }
             >
               <Button
-                size="small"
                 type={status.manualDndUntil ? "primary" : "default"}
                 ghost={Boolean(status.manualDndUntil)}
                 icon={<MoonOutlined />}
@@ -441,13 +453,27 @@ export const App: React.FC = () => {
               </Button>
             </Tooltip>
             <Button
-              size="small"
               icon={<ReloadOutlined />}
               loading={pollingNow}
               onClick={handleManualPoll}
             >
               立即检查
             </Button>
+
+            <Tooltip
+              title={
+                availableUpdate
+                  ? `系统设置（发现新版本 v${availableUpdate.version}）`
+                  : "系统设置"
+              }
+            >
+              <Badge dot={Boolean(availableUpdate)} offset={[-2, 2]}>
+                <Button
+                  icon={<SettingOutlined />}
+                  onClick={() => setSettingsOpen(true)}
+                />
+              </Badge>
+            </Tooltip>
 
             <Divider type="vertical" style={{ margin: "0 4px" }} />
 
@@ -497,20 +523,26 @@ export const App: React.FC = () => {
               onRetryEvent={handleRetryEvent}
               onClearEvents={handleClearEvents}
               onCancelManualDnd={handleToggleManualDnd}
-              onGoSettings={() => setActiveTab("settings")}
+              onGoSettings={() => setSettingsOpen(true)}
             />
           )}
           {activeTab === "issues" && (
             <IssuesView
               config={config}
-              onGoSettings={() => setActiveTab("settings")}
+              onGoSettings={() => setSettingsOpen(true)}
             />
-          )}
-          {activeTab === "settings" && (
-            <SettingsView config={config} onSave={handleSaveConfig} />
           )}
         </Content>
       </Layout>
+
+      <SettingsView
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        config={config}
+        onSave={handleSaveConfig}
+        availableUpdate={availableUpdate}
+        onUpdateFound={setAvailableUpdate}
+      />
     </Layout>
   );
 };

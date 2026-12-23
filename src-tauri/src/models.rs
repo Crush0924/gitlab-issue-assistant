@@ -95,11 +95,14 @@ impl Default for DingTalkConfig {
 #[serde(rename_all = "camelCase")]
 pub struct DndConfig {
     pub enabled: bool,
-    /// "HH:MM" 24-hour format
+    /// "allow_window" (default for new configs; empty string triggers auto-migration from legacy DND window)
+    #[serde(default)]
+    pub mode: String,
+    /// "HH:MM" 24-hour format: start of allowed notification window (e.g. "09:00")
     pub start_time: String,
-    /// "HH:MM" 24-hour format (may be next day if end < start)
+    /// "HH:MM" 24-hour format: end of allowed notification window (e.g. "20:00")
     pub end_time: String,
-    /// 1 = Monday .. 7 = Sunday
+    /// 1 = Monday .. 7 = Sunday: days allowed to notify; unchecked days are all-day DND
     pub days: Vec<u8>,
     /// "mute_all" | "allow_mentions" | "digest_after"
     pub policy: String,
@@ -109,9 +112,10 @@ impl Default for DndConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            start_time: "22:00".to_string(),
-            end_time: "09:00".to_string(),
-            days: vec![1, 2, 3, 4, 5, 6, 7],
+            mode: "allow_window".to_string(),
+            start_time: "09:00".to_string(),
+            end_time: "20:00".to_string(),
+            days: vec![1, 2, 3, 4, 5],
             policy: "mute_all".to_string(),
         }
     }

@@ -107,7 +107,6 @@ export const EventDetailDrawer: React.FC<Props> = ({
         <Space>
           {event.dingStatus !== "sent" && (
             <Button
-              size="small"
               icon={<ReloadOutlined />}
               loading={retryingId === event.id}
               onClick={() => void onRetry(event.id)}
@@ -116,7 +115,6 @@ export const EventDetailDrawer: React.FC<Props> = ({
             </Button>
           )}
           <Button
-            size="small"
             type="primary"
             icon={<ExportOutlined />}
             onClick={() => void api.openExternalUrl(event.url)}
@@ -231,7 +229,6 @@ export const EventDetailDrawer: React.FC<Props> = ({
                 {event.url}
               </Typography.Link>
               <Button
-                size="small"
                 type="text"
                 icon={<CopyOutlined />}
                 onClick={() => void handleCopyUrl(event.url)}

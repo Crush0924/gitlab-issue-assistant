@@ -122,7 +122,6 @@ export const DashboardView: React.FC<Props> = ({
               推送失败
             </Tag>
             <Button
-              size="small"
               icon={<ReloadOutlined />}
               loading={retryingId === item.id}
               onClick={() => void handleRetry(item.id)}
@@ -145,7 +144,7 @@ export const DashboardView: React.FC<Props> = ({
           message="尚未配置 GitLab 连接信息"
           description="请先前往「系统设置」填写 GitLab 地址与 Personal Access Token（仅需 read_api 权限），保存后即自动开启双通道监听。"
           action={
-            <Button type="primary" size="small" onClick={onGoSettings}>
+            <Button type="primary" onClick={onGoSettings}>
               去配置
             </Button>
           }
@@ -169,12 +168,12 @@ export const DashboardView: React.FC<Props> = ({
           message={
             status.manualDndUntil
               ? `临时免打扰生效中（至 ${dayjs(status.manualDndUntil).format("HH:mm")}）`
-              : `当前处于免打扰时段（${config.dnd.startTime} - ${config.dnd.endTime}）`
+              : `当前处于非通知时段（允许通知：${config.dnd.startTime} - ${config.dnd.endTime}）`
           }
           description="新捕获的事件仍会记录在下方列表中，将按设定的免打扰策略处理钉钉推送。"
           action={
             status.manualDndUntil ? (
-              <Button size="small" onClick={onCancelManualDnd}>
+              <Button onClick={onCancelManualDnd}>
                 提前结束
               </Button>
             ) : undefined
@@ -235,7 +234,6 @@ export const DashboardView: React.FC<Props> = ({
       <Card size="small" styles={{ body: { padding: 12 } }}>
         <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
           <Segmented
-            size="small"
             value={filterType}
             onChange={(val) => setFilterType(String(val))}
             options={[
@@ -250,7 +248,6 @@ export const DashboardView: React.FC<Props> = ({
           <Space>
             <Input
               allowClear
-              size="small"
               prefix={<SearchOutlined />}
               placeholder="搜索项目、标题、操作人..."
               value={search}
@@ -263,7 +260,7 @@ export const DashboardView: React.FC<Props> = ({
                 description="不会影响已同步的 GitLab 基线快照。"
                 onConfirm={onClearEvents}
               >
-                <Button size="small" icon={<DeleteOutlined />}>
+                <Button icon={<DeleteOutlined />}>
                   清空
                 </Button>
               </Popconfirm>
@@ -348,7 +345,6 @@ export const DashboardView: React.FC<Props> = ({
                           </Text>
                           <Tooltip title="在 GitLab 中打开">
                             <Button
-                              size="small"
                               type="text"
                               icon={<ExportOutlined />}
                               onClick={() => void api.openExternalUrl(item.url)}

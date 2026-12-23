@@ -30,6 +30,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "windows": {
       "wix": {
         "language": "zh-CN"
@@ -47,5 +48,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDBFMjE0NUFGNTM4QzBDMjIKUldRaURJeFRyMFVoRG1oaHRmb2xpS0NUb2FEVlRHZ1JlemJlOUZXMmN2dTMvaW8vQm95REEvNXkK",
+      "endpoints": [
+        "https://github.com/Crush0924/gitlab-issue-assistant/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

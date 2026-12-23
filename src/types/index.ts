@@ -35,6 +35,7 @@ export interface DingTalkConfig {
 
 export interface DndConfig {
   enabled: boolean;
+  mode?: string;
   startTime: string;
   endTime: string;
   days: number[];

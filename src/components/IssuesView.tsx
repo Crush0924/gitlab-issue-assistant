@@ -407,7 +407,6 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
           {/* Row 1 */}
           <Flex justify="space-between" align="center" wrap="wrap" gap={10}>
             <Segmented
-              size="small"
               value={subTab}
               onChange={(val) => {
                 setSubTab(val as "assigned" | "todos" | "created");
@@ -432,12 +431,11 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
             <Space size={8} wrap>
               <Input
                 allowClear
-                size="small"
                 prefix={<SearchOutlined style={{ color: "#8c8c8c" }} />}
                 placeholder="搜索标题、#编号或标签..."
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
-                style={{ width: 190 }}
+                style={{ width: 200 }}
               />
 
               <Space
@@ -446,20 +444,18 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
                 onClick={() => handleToggleHideClosed(!hideClosed)}
               >
                 <Switch
-                  size="small"
                   checked={hideClosed}
                   onChange={(checked, e) => {
                     e.stopPropagation();
                     handleToggleHideClosed(checked);
                   }}
                 />
-                <Text type="secondary" style={{ fontSize: 12 }}>
+                <Text type="secondary" style={{ fontSize: 13 }}>
                   隐藏已关闭
                 </Text>
               </Space>
 
               <Segmented
-                size="small"
                 value={layoutMode}
                 onChange={(val) => handleChangeLayout(val as "grid" | "list")}
                 options={[
@@ -484,7 +480,6 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
 
               <Tooltip title="刷新 Issue 列表">
                 <Button
-                  size="small"
                   icon={<ReloadOutlined />}
                   loading={loading}
                   onClick={loadIssues}
@@ -532,7 +527,7 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
             showIcon
             message="请先配置 GitLab 地址与 Token"
             action={
-              <Button type="primary" size="small" onClick={onGoSettings}>
+              <Button type="primary" onClick={onGoSettings}>
                 去配置
               </Button>
             }

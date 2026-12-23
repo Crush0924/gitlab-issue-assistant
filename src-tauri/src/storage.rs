@@ -17,10 +17,21 @@ pub fn load_config(app: &AppHandle) -> AppConfig {
         return AppConfig::default();
     };
     let path = dir.join("config.json");
-    match fs::read_to_string(&path) {
-        Ok(content) => serde_json::from_str(&content).unwrap_or_default(),
+    let mut cfg = match fs::read_to_string(&path) {
+        Ok(content) => serde_json::from_str::<AppConfig>(&content).unwrap_or_default(),
         Err(_) => AppConfig::default(),
+    };
+
+    // Migrate legacy reverse DND config (e.g. 20:00-09:00) to positive allow_window (09:00-20:00)
+    if cfg.dnd.mode.is_empty() {
+        if cfg.dnd.start_time > cfg.dnd.end_time {
+            std::mem::swap(&mut cfg.dnd.start_time, &mut cfg.dnd.end_time);
+        }
+        cfg.dnd.mode = "allow_window".to_string();
+        let _ = save_config(app, &cfg);
     }
+
+    cfg
 }
 
 pub fn save_config(app: &AppHandle, config: &AppConfig) -> Result<(), String> {
