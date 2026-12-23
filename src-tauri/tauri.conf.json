@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "GitLab Issue 助手",
+  "productName": "GitLab Issue Assistant",
   "version": "0.1.0",
   "identifier": "com.assistant.gitlab-issue-notifier",
   "build": {
