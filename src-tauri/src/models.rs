@@ -188,6 +188,10 @@ pub struct IssueSnapshot {
 #[serde(rename_all = "camelCase")]
 pub struct PersistedState {
     pub initialized: bool,
+    #[serde(default)]
+    pub last_todo_id: u64,
+    #[serde(default)]
+    pub baseline_at: Option<String>,
     pub seen_todo_ids: Vec<u64>,
     pub issue_snapshots: HashMap<u64, IssueSnapshot>,
     pub events: Vec<NotificationEvent>,

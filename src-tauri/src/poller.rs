@@ -148,30 +148,67 @@ pub async fn run_single_poll(
 
     let mut state = runtime.state.read().await.clone();
     let is_baseline_run = !state.initialized && cfg.rules.silent_first_sync;
+
+    // Seamless migration for existing state.json files without last_todo_id / baseline_at
+    if state.last_todo_id == 0 && !state.seen_todo_ids.is_empty() {
+        state.last_todo_id = state.seen_todo_ids.iter().copied().max().unwrap_or(0);
+    }
+    if state.baseline_at.is_none() {
+        state.baseline_at = Some(Utc::now().to_rfc3339());
+    }
+    let baseline_dt = state
+        .baseline_at
+        .as_deref()
+        .and_then(|s| DateTime::parse_from_rfc3339(s).ok())
+        .map(|dt| dt.with_timezone(&Utc));
+
     let mut new_events: Vec<NotificationEvent> = Vec::new();
     let mut handled_note_ids: HashSet<u64> = HashSet::new();
+    let mut handled_assigned_issue_ids: HashSet<u64> = HashSet::new();
 
     // ==================== CHANNEL 1: TODOS ====================
     if cfg.rules.todos_enabled {
         match client.fetch_issue_todos().await {
             Ok(todos) => {
+                let prev_last_todo_id = state.last_todo_id;
+                let mut max_todo_id = prev_last_todo_id;
                 let mut seen_set: HashSet<u64> = state.seen_todo_ids.iter().copied().collect();
+
                 for todo in todos {
+                    if todo.id > max_todo_id {
+                        max_todo_id = todo.id;
+                    }
                     if todo.target_type != "Issue" {
                         continue;
                     }
-                    if seen_set.contains(&todo.id) {
+                    let already_seen = seen_set.contains(&todo.id);
+                    if !already_seen {
+                        seen_set.insert(todo.id);
+                        state.seen_todo_ids.push(todo.id);
+                    }
+
+                    // Strict high-water mark & baseline timestamp guard:
+                    // prevents months-old pending Todos from firing as "ghost" notifications
+                    // when newer Todos are marked done and old ones slide into per_page=50.
+                    if is_baseline_run
+                        || !should_notify_todo(
+                            todo.id,
+                            &todo.created_at,
+                            already_seen,
+                            prev_last_todo_id,
+                            baseline_dt,
+                        )
+                    {
                         continue;
                     }
-                    seen_set.insert(todo.id);
-                    state.seen_todo_ids.push(todo.id);
 
                     if let Some(nid) = extract_note_id_from_url(&todo.target_url) {
                         handled_note_ids.insert(nid);
                     }
-
-                    if is_baseline_run {
-                        continue;
+                    if todo.action_name == "assigned" {
+                        if let Some(target) = &todo.target {
+                            handled_assigned_issue_ids.insert(target.id);
+                        }
                     }
 
                     let actor_username = todo
@@ -246,6 +283,8 @@ pub async fn run_single_poll(
                     ev.markdown_preview = md;
                     new_events.push(ev);
                 }
+
+                state.last_todo_id = max_todo_id;
 
                 // Cap seen_todo_ids to latest 1000
                 if state.seen_todo_ids.len() > 1000 {
@@ -362,8 +401,11 @@ pub async fn run_single_poll(
                         }
                     }
 
-                    // 3. Assignee change
-                    if cfg.rules.watch_assignee_change {
+                    // 3. Assignee change (skip if Channel 1 already notified "assigned" for this issue)
+                    if cfg.rules.watch_assignee_change
+                        && !(cfg.rules.dedup_same_note
+                            && handled_assigned_issue_ids.contains(&issue.id))
+                    {
                         let prev_set: HashSet<&String> = prev.assignees.iter().collect();
                         let curr_set: HashSet<&String> = assignee_names.iter().collect();
                         if prev_set != curr_set {
@@ -608,6 +650,28 @@ pub fn send_os_notification(app: &AppHandle, title: &str, body: &str) -> Result<
         .map_err(|e| format!("系统通知发送失败: {e}"))
 }
 
+fn should_notify_todo(
+    todo_id: u64,
+    todo_created_at: &str,
+    already_seen: bool,
+    prev_last_todo_id: u64,
+    baseline_dt: Option<DateTime<Utc>>,
+) -> bool {
+    if already_seen {
+        return false;
+    }
+    if prev_last_todo_id > 0 && todo_id <= prev_last_todo_id {
+        return false;
+    }
+    if let (Some(base), Ok(created)) = (baseline_dt, DateTime::parse_from_rfc3339(todo_created_at)) {
+        // Allow 10s clock-skew grace window
+        if created.with_timezone(&Utc) < base - chrono::Duration::seconds(10) {
+            return false;
+        }
+    }
+    true
+}
+
 fn truncate_text(s: &str, max_chars: usize) -> String {
     let trimmed = s.trim();
     if trimmed.chars().count() <= max_chars {
@@ -616,5 +680,44 @@ fn truncate_text(s: &str, max_chars: usize) -> String {
         let mut out: String = trimmed.chars().take(max_chars).collect();
         out.push('…');
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_old_todo_sliding_into_window() {
+        let baseline = DateTime::parse_from_rfc3339("2026-12-23T10:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        // Old todo from 3 months ago sliding into per_page=50 (not in seen_todo_ids, id < last_todo_id)
+        assert!(!should_notify_todo(
+            1200,
+            "2026-09-15T08:00:00Z",
+            false,
+            5000,
+            Some(baseline),
+        ));
+
+        // Even if prev_last_todo_id was 0, baseline_dt still blocks old todos created before baseline
+        assert!(!should_notify_todo(
+            1200,
+            "2026-09-15T08:00:00Z",
+            false,
+            0,
+            Some(baseline),
+        ));
+
+        // Brand new todo created after baseline with id > prev_last_todo_id -> allowed!
+        assert!(should_notify_todo(
+            5001,
+            "2026-12-23T10:05:00Z",
+            false,
+            5000,
+            Some(baseline),
+        ));
     }
 }
