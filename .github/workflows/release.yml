@@ -62,6 +62,6 @@ jobs:
           tagName: v__VERSION__
           releaseName: "GitLab Issue 助手 v__VERSION__"
           releaseBody: "包含 Windows (.exe / .msi)、macOS (.dmg) 与 Linux (.deb / .AppImage / .rpm) 可安装版本。"
-          releaseDraft: true
+          releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
