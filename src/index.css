@@ -65,6 +65,31 @@ body,
   color: #ffffff;
 }
 
+.header-update-btn.ant-btn-primary {
+  background: #1677ff !important;
+  border-color: #1677ff !important;
+  color: #ffffff !important;
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  padding-inline: 14px;
+  border-radius: 7px;
+  box-shadow: 0 2px 8px rgba(22, 119, 255, 0.32);
+  transition: background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+.header-update-btn.ant-btn-primary:hover {
+  background: #2b85ff !important;
+  border-color: #2b85ff !important;
+  box-shadow: 0 4px 12px rgba(22, 119, 255, 0.42);
+  transform: translateY(-0.5px);
+}
+
+.header-update-btn.ant-btn-primary:active {
+  background: #0958d9 !important;
+  border-color: #0958d9 !important;
+  transform: translateY(0);
+}
+
 /* Redesigned My Issues View (Ant Design + subtle dynamic label gradient) */
 @keyframes issueCardGradientFlow {
   0% {
