@@ -37,12 +37,10 @@ import {
   SaveOutlined,
   SendOutlined,
 } from "@ant-design/icons";
-import { getVersion } from "@tauri-apps/api/app";
-import { check, type Update } from "@tauri-apps/plugin-updater";
-import { relaunch } from "@tauri-apps/plugin-process";
 import dayjs from "dayjs";
 import type { AppConfig } from "../types";
 import { api } from "../services/api";
+import type { AppUpdaterController } from "../hooks/useAppUpdater";
 
 const { Text } = Typography;
 
@@ -63,8 +61,7 @@ interface Props {
   onClose: () => void;
   config: AppConfig;
   onSave: (next: AppConfig) => Promise<void>;
-  availableUpdate?: Update | null;
-  onUpdateFound?: (update: Update | null) => void;
+  updater: AppUpdaterController;
 }
 
 const previewBoxStyle: React.CSSProperties = {
@@ -157,8 +154,7 @@ export const SettingsView: React.FC<Props> = ({
   onClose,
   config,
   onSave,
-  availableUpdate = null,
-  onUpdateFound,
+  updater,
 }) => {
   const [section, setSection] = useState<SettingsSection>("connection");
   const [draft, setDraft] = useState<AppConfig>(config);
@@ -174,27 +170,15 @@ export const SettingsView: React.FC<Props> = ({
   const [testingDingTalk, setTestingDingTalk] = useState(false);
   const [testingSysNotify, setTestingSysNotify] = useState(false);
 
-  // Immersive Updater State
-  const [appVersion, setAppVersion] = useState<string>("0.1.1");
-  const [updateState, setUpdateState] = useState<
-    "idle" | "checking" | "up-to-date" | "available" | "downloading" | "ready" | "installing"
-  >(availableUpdate ? "available" : "idle");
-  const [updateError, setUpdateError] = useState<string | null>(null);
-  const [downloadPercent, setDownloadPercent] = useState<number>(0);
-  const [downloadedBytes, setDownloadedBytes] = useState<number>(0);
-  const [totalBytes, setTotalBytes] = useState<number>(0);
-
-  useEffect(() => {
-    getVersion()
-      .then((v) => setAppVersion(v))
-      .catch(() => {});
-  }, []);
-
-  useEffect(() => {
-    if (availableUpdate && updateState === "idle") {
-      setUpdateState("available");
-    }
-  }, [availableUpdate, updateState]);
+  const {
+    appVersion,
+    availableUpdate,
+    phase: updateState,
+    error: updateError,
+    downloadPercent,
+    downloadedBytes,
+    totalBytes,
+  } = updater;
 
   useEffect(() => {
     if (open) {
@@ -274,84 +258,9 @@ export const SettingsView: React.FC<Props> = ({
     }
   };
 
-  const handleCheckUpdate = async () => {
-    setUpdateState("checking");
-    setUpdateError(null);
-    try {
-      const update = await check();
-      if (update) {
-        onUpdateFound?.(update);
-        setUpdateState("available");
-        message.info(`发现新版本 v${update.version}`);
-      } else {
-        onUpdateFound?.(null);
-        setUpdateState("up-to-date");
-        message.success("当前已是最新版本");
-      }
-    } catch (err) {
-      setUpdateState("idle");
-      setUpdateError(String(err));
-      message.error(`检查更新失败：${err}`);
-    }
-  };
-
-  const handleInstallAndRelaunch = async (targetUpdate: Update) => {
-    setUpdateState("installing");
-    setUpdateError(null);
-    try {
-      await targetUpdate.install();
-      await relaunch();
-    } catch (err) {
-      setUpdateState("ready");
-      setUpdateError(String(err));
-      message.error(`安装更新失败：${err}`);
-    }
-  };
-
-  const handleDownloadUpdate = async () => {
-    if (!availableUpdate) return;
-    setUpdateState("downloading");
-    setUpdateError(null);
-    setDownloadPercent(0);
-    setDownloadedBytes(0);
-    setTotalBytes(0);
-
-    let total = 0;
-    let received = 0;
-
-    try {
-      await availableUpdate.download((event) => {
-        if (event.event === "Started") {
-          total = event.data.contentLength || 0;
-          setTotalBytes(total);
-        } else if (event.event === "Progress") {
-          received += event.data.chunkLength;
-          setDownloadedBytes(received);
-          if (total > 0) {
-            setDownloadPercent(Math.min(99, Math.round((received / total) * 100)));
-          }
-        } else if (event.event === "Finished") {
-          setDownloadPercent(100);
-        }
-      });
-
-      setUpdateState("ready");
-      Modal.confirm({
-        centered: true,
-        title: `新版本 v${availableUpdate.version} 已下载完成`,
-        content: "点击「立即安装并重启」后，软件将自动静默完成安装并重新启动。",
-        okText: "立即安装并重启",
-        cancelText: "稍后手动安装",
-        onOk: async () => {
-          await handleInstallAndRelaunch(availableUpdate);
-        },
-      });
-    } catch (err) {
-      setUpdateState("available");
-      setUpdateError(String(err));
-      message.error(`下载更新失败：${err}`);
-    }
-  };
+  const handleCheckUpdate = () => updater.checkForUpdate(true);
+  const handleDownloadUpdate = () => updater.startDownload();
+  const handleInstallAndRelaunch = () => updater.installAndRelaunch();
 
   const handleReset = () => {
     setDraft(config);
@@ -1549,9 +1458,7 @@ export const SettingsView: React.FC<Props> = ({
                         <Button
                           type="primary"
                           icon={<RocketOutlined />}
-                          onClick={() =>
-                            void handleInstallAndRelaunch(availableUpdate)
-                          }
+                          onClick={() => void handleInstallAndRelaunch()}
                         >
                           立即安装并重启
                         </Button>

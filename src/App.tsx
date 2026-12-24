@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Avatar,
   Badge,
@@ -27,9 +27,9 @@ import {
 } from "@ant-design/icons";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { check, type Update } from "@tauri-apps/plugin-updater";
 import type { AppConfig, NotificationEvent, RuntimeStatus } from "./types";
 import { api } from "./services/api";
+import { useAppUpdater } from "./hooks/useAppUpdater";
 import { DashboardView } from "./components/DashboardView";
 import { IssuesView } from "./components/IssuesView";
 import { SettingsView } from "./components/SettingsView";
@@ -95,12 +95,17 @@ const DEFAULT_STATUS: RuntimeStatus = {
 export const App: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>("dashboard");
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [availableUpdate, setAvailableUpdate] = useState<Update | null>(null);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
+  const updater = useAppUpdater();
   const [status, setStatus] = useState<RuntimeStatus>(DEFAULT_STATUS);
   const [events, setEvents] = useState<NotificationEvent[]>([]);
   const [pollingNow, setPollingNow] = useState(false);
   const [isMaximized, setIsMaximized] = useState(false);
+  const lastHeaderClickRef = useRef<{ time: number; x: number; y: number }>({
+    time: 0,
+    x: 0,
+    y: 0,
+  });
 
   useEffect(() => {
     let unlistenEvents: (() => void) | undefined;
@@ -151,21 +156,6 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Silent background check for app updates 5s after launch
-  useEffect(() => {
-    const timer = window.setTimeout(async () => {
-      try {
-        const update = await check();
-        if (update) {
-          setAvailableUpdate(update);
-        }
-      } catch {
-        // Silent failure when offline or running dev build without latest.json
-      }
-    }, 5000);
-    return () => window.clearTimeout(timer);
-  }, []);
-
   const handleWindowMinimize = () => {
     void getCurrentWindow().minimize();
   };
@@ -185,10 +175,22 @@ export const App: React.FC = () => {
     if ((e.target as HTMLElement).closest("button, a, input, [role='button']")) {
       return;
     }
-    if (e.detail === 2) {
+
+    const now = performance.now();
+    const prev = lastHeaderClickRef.current;
+    const isDoubleClick =
+      e.detail === 2 ||
+      (now - prev.time < 380 &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) < 10);
+
+    if (isDoubleClick) {
+      e.preventDefault();
+      lastHeaderClickRef.current = { time: 0, x: 0, y: 0 };
       void handleWindowToggleMaximize();
       return;
     }
+
+    lastHeaderClickRef.current = { time: now, x: e.clientX, y: e.clientY };
     void getCurrentWindow().startDragging();
   };
 
@@ -268,7 +270,6 @@ export const App: React.FC = () => {
         }}
       >
         <div
-          data-tauri-drag-region
           onMouseDown={handleHeaderMouseDown}
           style={{
             height: 56,
@@ -416,7 +417,6 @@ export const App: React.FC = () => {
 
       <Layout>
         <Header
-          data-tauri-drag-region
           onMouseDown={handleHeaderMouseDown}
           style={{
             height: 56,
@@ -431,7 +431,7 @@ export const App: React.FC = () => {
             cursor: "default",
           }}
         >
-          <div data-tauri-drag-region style={{ display: "flex", alignItems: "center", flex: 1, height: "100%" }}>
+          <div style={{ display: "flex", alignItems: "center", flex: 1, height: "100%" }}>
             <span style={{ pointerEvents: "none" }}>{statusBadge}</span>
           </div>
 
@@ -462,18 +462,48 @@ export const App: React.FC = () => {
 
             <Tooltip
               title={
-                availableUpdate
-                  ? `系统设置（发现新版本 v${availableUpdate.version}）`
+                updater.availableUpdate
+                  ? `系统设置（发现新版本 v${updater.availableUpdate.version}）`
                   : "系统设置"
               }
             >
-              <Badge dot={Boolean(availableUpdate)} offset={[-2, 2]}>
+              <Badge dot={Boolean(updater.availableUpdate)} offset={[-2, 2]}>
                 <Button
                   icon={<SettingOutlined />}
                   onClick={() => setSettingsOpen(true)}
                 />
               </Badge>
             </Tooltip>
+
+            {updater.availableUpdate && (
+              <Tooltip
+                title={
+                  updater.phase === "ready"
+                    ? `v${updater.availableUpdate.version} 已下载完成，点击立即安装并重启`
+                    : updater.phase === "downloading"
+                    ? `正在下载 v${updater.availableUpdate.version} (${updater.downloadPercent}%)`
+                    : `发现新版本 v${updater.availableUpdate.version}，点击立即更新`
+                }
+              >
+                <Button
+                  type="primary"
+                  className="header-update-btn"
+                  loading={
+                    updater.phase === "downloading" ||
+                    updater.phase === "installing"
+                  }
+                  onClick={() => void updater.triggerPrimaryAction()}
+                >
+                  {updater.phase === "downloading"
+                    ? `Update ${updater.downloadPercent}%`
+                    : updater.phase === "ready"
+                    ? "Install"
+                    : updater.phase === "installing"
+                    ? "Installing..."
+                    : "Update"}
+                </Button>
+              </Tooltip>
+            )}
 
             <Divider type="vertical" style={{ margin: "0 4px" }} />
 
@@ -540,8 +570,7 @@ export const App: React.FC = () => {
         onClose={() => setSettingsOpen(false)}
         config={config}
         onSave={handleSaveConfig}
-        availableUpdate={availableUpdate}
-        onUpdateFound={setAvailableUpdate}
+        updater={updater}
       />
     </Layout>
   );
