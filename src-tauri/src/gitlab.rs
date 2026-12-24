@@ -185,45 +185,126 @@ impl GitLabClient {
     }
 
     pub async fn fetch_issue_todos(&self) -> Result<Vec<GitLabTodo>, String> {
-        let url = format!(
-            "{}/api/v4/todos?type=Issue&state=pending&per_page=50",
-            self.base_url
-        );
-        let resp = self
-            .client
-            .get(&url)
-            .header("PRIVATE-TOKEN", &self.token)
-            .send()
-            .await
-            .map_err(|e| format!("拉取 Todos 失败: {e}"))?;
+        self.fetch_issue_todos_paginated(1).await
+    }
 
-        if !resp.status().is_success() {
-            return Err(format!("拉取 Todos 返回 HTTP {}", resp.status()));
+    pub async fn fetch_all_issue_todos(&self) -> Result<Vec<GitLabTodo>, String> {
+        self.fetch_issue_todos_paginated(20).await
+    }
+
+    async fn fetch_issue_todos_paginated(&self, max_pages: u32) -> Result<Vec<GitLabTodo>, String> {
+        let mut all = Vec::new();
+        let mut page: u32 = 1;
+
+        while page <= max_pages {
+            let url = format!(
+                "{}/api/v4/todos?type=Issue&state=pending&per_page=100&page={page}",
+                self.base_url
+            );
+            let resp = self
+                .client
+                .get(&url)
+                .header("PRIVATE-TOKEN", &self.token)
+                .send()
+                .await
+                .map_err(|e| format!("拉取 Todos 失败: {e}"))?;
+
+            if !resp.status().is_success() {
+                return Err(format!("拉取 Todos 返回 HTTP {}", resp.status()));
+            }
+
+            let next_page = resp
+                .headers()
+                .get("x-next-page")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .filter(|&p| p > page);
+
+            let mut batch = resp
+                .json::<Vec<GitLabTodo>>()
+                .await
+                .map_err(|e| format!("解析 Todos 失败: {e}"))?;
+            let batch_len = batch.len();
+            all.append(&mut batch);
+
+            match next_page {
+                Some(np) if batch_len > 0 => page = np,
+                _ => break,
+            }
         }
-        resp.json::<Vec<GitLabTodo>>()
-            .await
-            .map_err(|e| format!("解析 Todos 失败: {e}"))
+
+        Ok(all)
     }
 
     pub async fn fetch_issues_by_scope(&self, scope: &str) -> Result<Vec<GitLabIssue>, String> {
-        let url = format!(
-            "{}/api/v4/issues?scope={scope}&state=all&with_labels_details=true&order_by=updated_at&sort=desc&per_page=50",
-            self.base_url
-        );
-        let resp = self
-            .client
-            .get(&url)
-            .header("PRIVATE-TOKEN", &self.token)
-            .send()
+        self.fetch_issues_by_scope_and_state(scope, "all", 1, None, |_| {})
             .await
-            .map_err(|e| format!("拉取 Issues ({scope}) 失败: {e}"))?;
+    }
 
-        if !resp.status().is_success() {
-            return Err(format!("拉取 Issues ({scope}) 返回 HTTP {}", resp.status()));
+    /// Fetch issues by scope and state (`"opened"`, `"closed"`, or `"all"`),
+    /// following GitLab `x-next-page` headers up to `max_pages` (100 items per page),
+    /// with optional `created_after` RFC3339 cutoff and per-page progress callback.
+    pub async fn fetch_issues_by_scope_and_state<F>(
+        &self,
+        scope: &str,
+        state: &str,
+        max_pages: u32,
+        created_after: Option<&str>,
+        on_batch: F,
+    ) -> Result<Vec<GitLabIssue>, String>
+    where
+        F: Fn(usize),
+    {
+        let mut all = Vec::new();
+        let mut page: u32 = 1;
+        let created_after_param = created_after
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .map(|s| format!("&created_after={}", urlencoding::encode(s)))
+            .unwrap_or_default();
+
+        while page <= max_pages {
+            let url = format!(
+                "{}/api/v4/issues?scope={scope}&state={state}&with_labels_details=true&order_by=updated_at&sort=desc&per_page=100&page={page}{created_after_param}",
+                self.base_url
+            );
+            let resp = self
+                .client
+                .get(&url)
+                .header("PRIVATE-TOKEN", &self.token)
+                .send()
+                .await
+                .map_err(|e| format!("拉取 Issues ({scope}/{state}) 失败: {e}"))?;
+
+            if !resp.status().is_success() {
+                return Err(format!(
+                    "拉取 Issues ({scope}/{state}) 返回 HTTP {}",
+                    resp.status()
+                ));
+            }
+
+            let next_page = resp
+                .headers()
+                .get("x-next-page")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|s| s.trim().parse::<u32>().ok())
+                .filter(|&p| p > page);
+
+            let mut batch = resp
+                .json::<Vec<GitLabIssue>>()
+                .await
+                .map_err(|e| format!("解析 Issues 失败: {e}"))?;
+            let batch_len = batch.len();
+            on_batch(batch_len);
+            all.append(&mut batch);
+
+            match next_page {
+                Some(np) if batch_len > 0 => page = np,
+                _ => break,
+            }
         }
-        resp.json::<Vec<GitLabIssue>>()
-            .await
-            .map_err(|e| format!("解析 Issues 失败: {e}"))
+
+        Ok(all)
     }
 
     pub async fn fetch_issue_notes(

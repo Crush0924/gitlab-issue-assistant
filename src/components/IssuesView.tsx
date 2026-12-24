@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Badge,
@@ -10,6 +10,7 @@ import {
   Flex,
   Input,
   Segmented,
+  Select,
   Space,
   Spin,
   Switch,
@@ -25,6 +26,7 @@ import {
   ReloadOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
+import { listen } from "@tauri-apps/api/event";
 import dayjs from "dayjs";
 import type {
   AppConfig,
@@ -39,6 +41,15 @@ const { CheckableTag } = Tag;
 
 const HIDE_CLOSED_STORAGE_KEY = "gitlab_assistant_hide_closed_issues";
 const LAYOUT_STORAGE_KEY = "gitlab_assistant_issues_layout";
+const TIME_RANGE_STORAGE_KEY = "gitlab_assistant_issues_time_range";
+
+type SyncTimeRange = "all" | "1y" | "6m";
+
+function computeCreatedAfter(range: SyncTimeRange): string | null {
+  if (range === "1y") return dayjs().subtract(1, "year").toISOString();
+  if (range === "6m") return dayjs().subtract(6, "month").toISOString();
+  return null;
+}
 
 const FALLBACK_PALETTE = [
   "#1677ff", // blue
@@ -169,7 +180,18 @@ export const IssuesView: React.FC<Props> = ({
       return "grid";
     }
   });
+  const [timeRange, setTimeRange] = useState<SyncTimeRange>(() => {
+    try {
+      const saved = localStorage.getItem(TIME_RANGE_STORAGE_KEY);
+      if (saved === "1y" || saved === "6m") return saved;
+      return "all";
+    } catch {
+      return "all";
+    }
+  });
   const [loading, setLoading] = useState(false);
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [slowPromptVisible, setSlowPromptVisible] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [bundle, setBundle] = useState<MyIssuesBundle>({
     todos: [],
@@ -177,9 +199,19 @@ export const IssuesView: React.FC<Props> = ({
     created: [],
   });
 
+  const fetchSeqRef = useRef(0);
+  const slowTimerRef = useRef<number | null>(null);
+
   const isConfigured = Boolean(
     config.gitlab.baseUrl.trim() && config.gitlab.token.trim()
   );
+
+  const clearSlowTimer = useCallback(() => {
+    if (slowTimerRef.current !== null) {
+      window.clearTimeout(slowTimerRef.current);
+      slowTimerRef.current = null;
+    }
+  }, []);
 
   const handleToggleHideClosed = (checked: boolean) => {
     setHideClosed(checked);
@@ -199,24 +231,90 @@ export const IssuesView: React.FC<Props> = ({
     }
   };
 
-  const loadIssues = async () => {
-    if (!isConfigured) return;
-    setLoading(true);
-    setError(null);
+  const handleChangeTimeRange = (range: SyncTimeRange) => {
+    setTimeRange(range);
+    setSlowPromptVisible(false);
     try {
-      const data = await api.fetchMyIssues();
-      setBundle(data);
-    } catch (err) {
-      setError(String(err));
-    } finally {
-      setLoading(false);
+      localStorage.setItem(TIME_RANGE_STORAGE_KEY, range);
+    } catch {
+      // Ignore storage errors
     }
   };
 
+  const loadIssues = useCallback(
+    async (overrideIncludeClosed?: boolean, overrideRange?: SyncTimeRange) => {
+      if (!isConfigured) return;
+      const seq = ++fetchSeqRef.current;
+      const effectiveIncludeClosed =
+        typeof overrideIncludeClosed === "boolean"
+          ? overrideIncludeClosed
+          : !hideClosed;
+      const effectiveRange = overrideRange ?? timeRange;
+
+      clearSlowTimer();
+      setLoading(true);
+      setLoadedCount(0);
+      setSlowPromptVisible(false);
+      setError(null);
+
+      // If full sync takes > 6 seconds while timeRange === "all", offer user-confirmed 1-year shortcut
+      if (effectiveRange === "all") {
+        slowTimerRef.current = window.setTimeout(() => {
+          if (fetchSeqRef.current === seq) {
+            setSlowPromptVisible(true);
+          }
+        }, 6000);
+      }
+
+      try {
+        const data = await api.fetchMyIssues({
+          includeClosed: effectiveIncludeClosed,
+          createdAfter: computeCreatedAfter(effectiveRange),
+        });
+        if (fetchSeqRef.current !== seq) return;
+        setBundle(data);
+      } catch (err) {
+        if (fetchSeqRef.current !== seq) return;
+        setError(String(err));
+      } finally {
+        if (fetchSeqRef.current === seq) {
+          clearSlowTimer();
+          setLoading(false);
+          setSlowPromptVisible(false);
+        }
+      }
+    },
+    [clearSlowTimer, hideClosed, isConfigured, timeRange]
+  );
+
   useEffect(() => {
-    loadIssues();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.gitlab.baseUrl, config.gitlab.token]);
+    let disposed = false;
+    let unlistenProgress: (() => void) | undefined;
+
+    void listen<number>("issues-fetch-progress", (e) => {
+      if (!disposed) {
+        setLoadedCount(e.payload);
+      }
+    })
+      .then((u) => {
+        if (disposed) {
+          u();
+        } else {
+          unlistenProgress = u;
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      disposed = true;
+      clearSlowTimer();
+      unlistenProgress?.();
+    };
+  }, [clearSlowTimer]);
+
+  useEffect(() => {
+    void loadIssues();
+  }, [config.gitlab.baseUrl, config.gitlab.token, hideClosed, timeRange, loadIssues]);
 
   const closedFilteredBundle = useMemo(() => {
     if (!hideClosed) return bundle;
@@ -493,11 +591,22 @@ export const IssuesView: React.FC<Props> = ({
                 ]}
               />
 
+              <Select
+                value={timeRange}
+                onChange={(val) => handleChangeTimeRange(val as SyncTimeRange)}
+                style={{ width: 112 }}
+                options={[
+                  { label: "全部时间", value: "all" },
+                  { label: "近 1 年", value: "1y" },
+                  { label: "近 6 个月", value: "6m" },
+                ]}
+              />
+
               <Tooltip title="刷新 Issue 列表">
                 <Button
                   icon={<ReloadOutlined />}
                   loading={loading}
-                  onClick={loadIssues}
+                  onClick={() => void loadIssues()}
                   disabled={!isConfigured}
                 />
               </Tooltip>
@@ -551,8 +660,37 @@ export const IssuesView: React.FC<Props> = ({
 
         {error && <Alert type="error" showIcon message={error} />}
 
+        {loading && slowPromptVisible && (
+          <Alert
+            type="warning"
+            showIcon
+            message={`历史 Issue 较多，全量同步耗时较长（已拉取 ${loadedCount} 条）`}
+            description="你可以选择仅同步近 1 年的 Issue 以加快加载速度，或继续等待本次全量同步完成。"
+            action={
+              <Space>
+                <Button
+                  type="primary"
+                  onClick={() => handleChangeTimeRange("1y")}
+                >
+                  仅同步近 1 年
+                </Button>
+                <Button onClick={() => setSlowPromptVisible(false)}>
+                  继续等待全量
+                </Button>
+              </Space>
+            }
+          />
+        )}
+
         {/* Issues Area */}
-        <Spin spinning={loading}>
+        <Spin
+          spinning={loading}
+          tip={
+            loadedCount > 0
+              ? `正在全量拉取${hideClosed ? "未关闭" : "全部"} Issue… 已获取 ${loadedCount} 条`
+              : `正在拉取${hideClosed ? "未关闭" : "全部"} Issue…`
+          }
+        >
           {visibleGroups.length === 0 ? (
             <Card style={{ borderRadius: 10 }}>
               <div style={{ padding: "36px 0" }}>

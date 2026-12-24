@@ -14,7 +14,7 @@ use models::{
 };
 use std::collections::HashMap;
 use poller::AppRuntime;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -192,7 +192,12 @@ async fn send_system_notification_test(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn fetch_my_issues(runtime: State<'_, Arc<AppRuntime>>) -> Result<MyIssuesBundle, String> {
+async fn fetch_my_issues(
+    app: AppHandle,
+    runtime: State<'_, Arc<AppRuntime>>,
+    include_closed: Option<bool>,
+    created_after: Option<String>,
+) -> Result<MyIssuesBundle, String> {
     let cfg = runtime.config.read().await.clone();
     let client = GitLabClient::new(
         &cfg.gitlab.base_url,
@@ -200,14 +205,39 @@ async fn fetch_my_issues(runtime: State<'_, Arc<AppRuntime>>) -> Result<MyIssues
         cfg.gitlab.insecure_tls,
     )?;
 
+    let include_closed = include_closed.unwrap_or(false);
+    let issue_state = if include_closed { "all" } else { "opened" };
+    let created_after_ref = created_after.as_deref();
+    let loaded_counter = Arc::new(AtomicUsize::new(0));
+
+    let emit_progress = |delta: usize| {
+        let total = loaded_counter.fetch_add(delta, Ordering::Relaxed) + delta;
+        let _ = app.emit("issues-fetch-progress", total);
+    };
+
+    // Fetch ALL pages (up to 50 pages = 5,000 issues per scope) so no data is ever silently omitted.
+    // Default (`include_closed = false`) fetches all `opened` issues quickly; when the user disables
+    // "隐藏已关闭", fetches all `opened` + `closed` issues across all pages (honoring user-chosen `created_after`).
     let (todos_res, assigned_res, created_res) = tokio::join!(
-        client.fetch_issue_todos(),
-        client.fetch_issues_by_scope("assigned_to_me"),
-        client.fetch_issues_by_scope("created_by_me")
+        client.fetch_all_issue_todos(),
+        client.fetch_issues_by_scope_and_state(
+            "assigned_to_me",
+            issue_state,
+            50,
+            created_after_ref,
+            &emit_progress
+        ),
+        client.fetch_issues_by_scope_and_state(
+            "created_by_me",
+            issue_state,
+            50,
+            created_after_ref,
+            &emit_progress
+        )
     );
 
-    let assigned_raw = assigned_res.unwrap_or_default();
-    let created_raw = created_res.unwrap_or_default();
+    let assigned_raw = assigned_res?;
+    let created_raw = created_res?;
 
     // Build a lookup map of real GitLab label colors from detailed issues
     let mut label_color_map: HashMap<String, String> = HashMap::new();
