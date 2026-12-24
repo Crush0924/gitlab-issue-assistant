@@ -192,13 +192,15 @@ body,
 .issue-antd-card {
   border-radius: 10px !important;
   border-color: var(--app-card-border) !important;
-  background-size: 220% 220% !important;
-  animation: issueCardGradientFlow 11s ease-in-out infinite;
-  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease !important;
+  background-size: 180% 180% !important;
+  background-position: 0% 50%;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease, transform 0.18s ease,
+    background-position 0.6s ease !important;
 }
 
 .issue-antd-card:hover {
   border-color: #1677ff !important;
+  background-position: 100% 50%;
   transform: translateY(-1px);
 }
 

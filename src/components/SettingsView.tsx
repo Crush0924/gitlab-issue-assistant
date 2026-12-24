@@ -125,6 +125,10 @@ function countChangedFields(saved: AppConfig, current: AppConfig): number {
   check(saved.rules.watchAssigneeChange, current.rules.watchAssigneeChange);
   check(saved.rules.watchComments, current.rules.watchComments);
   check(saved.rules.ignoreSelf, current.rules.ignoreSelf);
+  check(
+    saved.rules.allowSelfMention ?? true,
+    current.rules.allowSelfMention ?? true
+  );
   check(saved.rules.dedupSameNote, current.rules.dedupSameNote);
   check(saved.rules.silentFirstSync, current.rules.silentFirstSync);
 
@@ -812,17 +816,22 @@ export const SettingsView: React.FC<Props> = ({
             }
           >
             <Space direction="vertical" size="middle" style={{ width: "100%" }}>
+              {/* Channel 1: Todos */}
               <div
                 style={{
-                  padding: 12,
+                  padding: 14,
                   background: "var(--app-surface-subtle)",
                   borderRadius: 8,
                   border: "1px solid var(--app-border)",
                 }}
               >
-                <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+                <Flex
+                  justify="space-between"
+                  align="center"
+                  style={{ marginBottom: 10 }}
+                >
                   <div>
-                    <Text strong>通道一：Todos 全站提及（推荐）</Text>
+                    <Text strong>通道一：@我 与指派（Todos 全站精准监听）</Text>
                     <div>
                       <Text type="secondary" style={{ fontSize: 12 }}>
                         全站任意项目中有人 @你 或将 Issue 指派给你，一次请求精准捕获
@@ -839,7 +848,7 @@ export const SettingsView: React.FC<Props> = ({
                     }
                   />
                 </Flex>
-                <Space wrap>
+                <Space wrap size={[16, 8]}>
                   <Checkbox
                     disabled={!draft.rules.todosEnabled}
                     checked={draft.rules.todoMentions}
@@ -850,7 +859,7 @@ export const SettingsView: React.FC<Props> = ({
                       })
                     }
                   >
-                    Issue 描述或评论中 @我
+                    有人在描述或评论中 @我（最高优先级）
                   </Checkbox>
                   <Checkbox
                     disabled={!draft.rules.todosEnabled}
@@ -862,25 +871,30 @@ export const SettingsView: React.FC<Props> = ({
                       })
                     }
                   >
-                    新指派给我的 Issue
+                    有人将 Issue 新指派给我
                   </Checkbox>
                 </Space>
               </div>
 
+              {/* Channel 2: My Issues */}
               <div
                 style={{
-                  padding: 12,
+                  padding: 14,
                   background: "var(--app-surface-subtle)",
                   borderRadius: 8,
                   border: "1px solid var(--app-border)",
                 }}
               >
-                <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
+                <Flex
+                  justify="space-between"
+                  align="center"
+                  style={{ marginBottom: 10 }}
+                >
                   <div>
-                    <Text strong>通道二：与我相关 Issue 变更</Text>
+                    <Text strong>通道二：我参与的 Issue 变动（防他人改动不知情）</Text>
                     <div>
                       <Text type="secondary" style={{ fontSize: 12 }}>
-                        即使评论里没有 @你，也能捕获状态、标签、指派人与普通新评论变化
+                        即使未 @你，也能捕获他人对以下范围内 Issue 的状态、标签、指派与评论变动
                       </Text>
                     </div>
                   </div>
@@ -894,144 +908,230 @@ export const SettingsView: React.FC<Props> = ({
                     }
                   />
                 </Flex>
-                <Space direction="vertical" size={6}>
-                  <Space wrap>
-                    <Checkbox
-                      disabled={!draft.rules.myIssuesEnabled}
-                      checked={draft.rules.watchAssignedToMe}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          rules: {
-                            ...draft.rules,
-                            watchAssignedToMe: e.target.checked,
-                          },
-                        })
-                      }
+
+                <Space direction="vertical" size={10} style={{ width: "100%" }}>
+                  <div>
+                    <Text
+                      type="secondary"
+                      style={{ fontSize: 12, display: "block", marginBottom: 6 }}
                     >
-                      指派给我的
-                    </Checkbox>
-                    <Checkbox
-                      disabled={!draft.rules.myIssuesEnabled}
-                      checked={draft.rules.watchCreatedByMe}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          rules: {
-                            ...draft.rules,
-                            watchCreatedByMe: e.target.checked,
-                          },
-                        })
-                      }
+                      监听范围（关注哪些 Issue）
+                    </Text>
+                    <Space wrap size={[16, 6]}>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchAssignedToMe}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchAssignedToMe: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        指派给我的
+                      </Checkbox>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchCreatedByMe}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchCreatedByMe: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        我创建的
+                      </Checkbox>
+                    </Space>
+                  </div>
+
+                  <div>
+                    <Text
+                      type="secondary"
+                      style={{ fontSize: 12, display: "block", marginBottom: 6 }}
                     >
-                      我创建的
-                    </Checkbox>
-                  </Space>
-                  <Space wrap>
-                    <Checkbox
-                      disabled={!draft.rules.myIssuesEnabled}
-                      checked={draft.rules.watchStateChange}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          rules: {
-                            ...draft.rules,
-                            watchStateChange: e.target.checked,
-                          },
-                        })
-                      }
-                    >
-                      状态变更
-                    </Checkbox>
-                    <Checkbox
-                      disabled={!draft.rules.myIssuesEnabled}
-                      checked={draft.rules.watchLabelChange}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          rules: {
-                            ...draft.rules,
-                            watchLabelChange: e.target.checked,
-                          },
-                        })
-                      }
-                    >
-                      标签变更
-                    </Checkbox>
-                    <Checkbox
-                      disabled={!draft.rules.myIssuesEnabled}
-                      checked={draft.rules.watchAssigneeChange}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          rules: {
-                            ...draft.rules,
-                            watchAssigneeChange: e.target.checked,
-                          },
-                        })
-                      }
-                    >
-                      指派人变更
-                    </Checkbox>
-                    <Checkbox
-                      disabled={!draft.rules.myIssuesEnabled}
-                      checked={draft.rules.watchComments}
-                      onChange={(e) =>
-                        setDraft({
-                          ...draft,
-                          rules: {
-                            ...draft.rules,
-                            watchComments: e.target.checked,
-                          },
-                        })
-                      }
-                    >
-                      新增评论（自动过滤系统日志）
-                    </Checkbox>
-                  </Space>
+                      变动类型（关注哪些操作）
+                    </Text>
+                    <Space wrap size={[16, 6]}>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchStateChange}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchStateChange: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        状态变更（关闭/重开）
+                      </Checkbox>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchLabelChange}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchLabelChange: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        标签变更
+                      </Checkbox>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchAssigneeChange}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchAssigneeChange: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        其他指派人变动
+                      </Checkbox>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchComments}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchComments: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        新增评论（过滤系统日志）
+                      </Checkbox>
+                    </Space>
+                    {draft.rules.myIssuesEnabled &&
+                      draft.rules.watchAssigneeChange &&
+                      draft.rules.todosEnabled &&
+                      draft.rules.todoAssigned &&
+                      draft.rules.dedupSameNote && (
+                        <div style={{ marginTop: 6 }}>
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            说明：新指派给你的通知由通道一精准推送，此处仅负责取消指派或指派给他人等变动，不会重复推送。
+                          </Text>
+                        </div>
+                      )}
+                  </div>
                 </Space>
               </div>
 
-              <Divider style={{ margin: "4px 0" }} />
+              {/* Noise Reduction & Self-Action Policy */}
+              <div
+                style={{
+                  padding: 14,
+                  background: "var(--app-surface-subtle)",
+                  borderRadius: 8,
+                  border: "1px solid var(--app-border)",
+                }}
+              >
+                <Text strong style={{ display: "block", marginBottom: 10 }}>
+                  降噪与防打扰规则
+                </Text>
+                <Space direction="vertical" size={8} style={{ width: "100%" }}>
+                  <div>
+                    <Checkbox
+                      checked={draft.rules.ignoreSelf}
+                      onChange={(e) =>
+                        setDraft({
+                          ...draft,
+                          rules: { ...draft.rules, ignoreSelf: e.target.checked },
+                        })
+                      }
+                    >
+                      忽略我自己执行的操作与评论（自己关闭 / 改标签 / 改指派 / 评论均不通知）
+                    </Checkbox>
+                    {draft.rules.ignoreSelf && (
+                      <div style={{ marginLeft: 24, marginTop: 6 }}>
+                        <Checkbox
+                          checked={draft.rules.allowSelfMention ?? true}
+                          onChange={(e) =>
+                            setDraft({
+                              ...draft,
+                              rules: {
+                                ...draft.rules,
+                                allowSelfMention: e.target.checked,
+                              },
+                            })
+                          }
+                        >
+                          但主动 @自己 时仍然通知（@ 通知优先级最高）
+                        </Checkbox>
+                      </div>
+                    )}
+                  </div>
+                  <Checkbox
+                    checked={draft.rules.dedupSameNote}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        rules: {
+                          ...draft.rules,
+                          dedupSameNote: e.target.checked,
+                        },
+                      })
+                    }
+                  >
+                    同一评论或指派命中双通道时自动合并去重（绝不连发两条）
+                  </Checkbox>
+                  <Checkbox
+                    checked={draft.rules.silentFirstSync}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        rules: {
+                          ...draft.rules,
+                          silentFirstSync: e.target.checked,
+                        },
+                      })
+                    }
+                  >
+                    首次启动静默建基线（仅监听之后的新变动，不刷屏历史记录）
+                  </Checkbox>
+                </Space>
+              </div>
 
-              <Space direction="vertical" size={8}>
-                <Checkbox
-                  checked={draft.rules.ignoreSelf}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      rules: { ...draft.rules, ignoreSelf: e.target.checked },
-                    })
-                  }
-                >
-                  忽略我自己触发的操作 / 评论
-                </Checkbox>
-                <Checkbox
-                  checked={draft.rules.dedupSameNote}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      rules: { ...draft.rules, dedupSameNote: e.target.checked },
-                    })
-                  }
-                >
-                  同一评论或指派命中双通道时自动合并去重
-                </Checkbox>
-                <Checkbox
-                  checked={draft.rules.silentFirstSync}
-                  onChange={(e) =>
-                    setDraft({
-                      ...draft,
-                      rules: {
-                        ...draft.rules,
-                        silentFirstSync: e.target.checked,
-                      },
-                    })
-                  }
-                >
-                  首次启动静默建基线（不刷屏历史记录）
-                </Checkbox>
-              </Space>
+              {/* Live Plain-Chinese Effective Rules Summary */}
+              <div style={previewBoxStyle}>
+                <div>
+                  <Text strong style={{ fontSize: 12 }}>
+                    当前生效规则预览：
+                  </Text>
+                </div>
+                <div>
+                  •{" "}
+                  {draft.rules.ignoreSelf
+                    ? draft.rules.allowSelfMention ?? true
+                      ? "你本人关闭、改标签、改指派或评论均不打扰；但主动 @自己 仍会通知。"
+                      : "你本人的所有操作（含 @自己）均静默不通知，仅接收他人的变动提醒。"
+                    : "包含你本人在内的所有命中变动都会触发通知。"}
+                </div>
+                <div>
+                  •{" "}
+                  {draft.rules.dedupSameNote
+                    ? "同一条 @评论 或新指派同时命中双通道时，仅合并推送 1 条。"
+                    : "未开启双通道去重，同一操作可能分别在 Todos 与我的 Issue 中各推 1 条。"}
+                </div>
+              </div>
             </Space>
           </Card>
         )}

@@ -7,7 +7,24 @@ use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::Sha256;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static DINGTALK_CLIENT: OnceLock<Client> = OnceLock::new();
+
+fn shared_dingtalk_client() -> Result<Client, String> {
+    if let Some(c) = DINGTALK_CLIENT.get() {
+        return Ok(c.clone());
+    }
+    let client = Client::builder()
+        .timeout(Duration::from_secs(10))
+        .pool_idle_timeout(Duration::from_secs(60))
+        .pool_max_idle_per_host(2)
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+    let _ = DINGTALK_CLIENT.set(client.clone());
+    Ok(client)
+}
 
 type HmacSha256 = Hmac<Sha256>;
 
@@ -105,9 +122,27 @@ pub(crate) fn build_action_headline(event: &NotificationEvent) -> String {
                 "💬 Issue 有新评论".to_string()
             }
         }
-        "state" => "🔄 Issue 状态已变更".to_string(),
-        "label" => "🏷️ Issue 标签已变更".to_string(),
-        "assignee" => "👤 Issue 指派人已变更".to_string(),
+        "state" => {
+            if has_person {
+                format!("🔄 {actor} 变更了 Issue 状态")
+            } else {
+                "🔄 Issue 状态已变更".to_string()
+            }
+        }
+        "label" => {
+            if has_person {
+                format!("🏷️ {actor} 变更了 Issue 标签")
+            } else {
+                "🏷️ Issue 标签已变更".to_string()
+            }
+        }
+        "assignee" => {
+            if has_person {
+                format!("👤 {actor} 变更了 Issue 指派人")
+            } else {
+                "👤 Issue 指派人已变更".to_string()
+            }
+        }
         _ => {
             if has_person {
                 format!("📣 {actor} 更新了 Issue")
@@ -188,7 +223,20 @@ pub fn build_digest_markdown(
     events: &[NotificationEvent],
     config: &DingTalkConfig,
 ) -> (String, String) {
-    let title = format!("🌙 免打扰期间汇总（共 {} 条 Issue 动态）", events.len());
+    // Always include "GitLab" (and custom keyword if configured) so DingTalk keyword security
+    // rules never reject digest messages even when combined with Secret signing.
+    let keyword_suffix = if !config.keyword.trim().is_empty()
+        && !config.keyword.trim().eq_ignore_ascii_case("gitlab")
+    {
+        format!(" · {}", config.keyword.trim())
+    } else {
+        String::new()
+    };
+    let title = format!(
+        "🌙 GitLab 免打扰期间汇总（共 {} 条 Issue 动态）{}",
+        events.len(),
+        keyword_suffix
+    );
     let mut lines = Vec::new();
     lines.push(format!("### {title}\n"));
     for ev in events.iter().take(15) {
@@ -213,7 +261,9 @@ pub fn build_digest_markdown(
             events.len() - 15
         ));
     }
-    if !config.at_mobiles.is_empty() {
+    if config.is_at_all {
+        lines.push("\n@所有人".to_string());
+    } else if !config.at_mobiles.is_empty() {
         let mentions = config
             .at_mobiles
             .iter()
@@ -263,10 +313,7 @@ pub async fn send_markdown(
         }
     });
 
-    let client = Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .map_err(|e| format!("创建 HTTP 客户端失败: {e}"))?;
+    let client = shared_dingtalk_client()?;
 
     let resp = client
         .post(&final_url)
@@ -335,5 +382,30 @@ mod tests {
         assert!(!md.contains("来源通道"));
         assert!(md.contains("`jh-a216` · `#384`"));
         assert!(!md.contains("> 【链接适配】"));
+    }
+
+    #[test]
+    fn digest_markdown_always_contains_gitlab_keyword() {
+        let ev = NotificationEvent {
+            id: "1".into(),
+            event_type: "state".into(),
+            type_label: "状态变更".into(),
+            channel: "我的 Issue".into(),
+            project: "jh-a216/issues".into(),
+            iid: 316,
+            title: "【导出报告】新增的应用需要设置图标".into(),
+            actor: "张立金 (@zhanglijin)".into(),
+            summary: "状态变更：opened → closed".into(),
+            url: "https://gitlab.example.com/jh-a216/issues/-/issues/316".into(),
+            created_at: String::new(),
+            ding_status: "pending_digest".into(),
+            error_msg: None,
+            markdown_preview: String::new(),
+        };
+        let cfg = DingTalkConfig::default();
+        let (title, md) = build_digest_markdown(&[ev], &cfg);
+        assert!(title.contains("GitLab"));
+        assert!(md.contains("GitLab"));
+        assert!(md.contains("张立金"));
     }
 }

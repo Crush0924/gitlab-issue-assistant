@@ -26,6 +26,10 @@ impl Default for GitLabConfig {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RulesConfig {
@@ -40,6 +44,8 @@ pub struct RulesConfig {
     pub watch_assignee_change: bool,
     pub watch_comments: bool,
     pub ignore_self: bool,
+    #[serde(default = "default_true")]
+    pub allow_self_mention: bool,
     pub dedup_same_note: bool,
     pub silent_first_sync: bool,
 }
@@ -58,6 +64,7 @@ impl Default for RulesConfig {
             watch_assignee_change: true,
             watch_comments: true,
             ignore_self: true,
+            allow_self_mention: true,
             dedup_same_note: true,
             silent_first_sync: true,
         }

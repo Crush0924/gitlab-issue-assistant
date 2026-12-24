@@ -9,26 +9,32 @@ use crate::models::{
 use crate::storage;
 use chrono::{DateTime, Local, Utc};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Mutex, Notify, RwLock};
 use tokio::time::Duration;
 use uuid::Uuid;
+
+const MAX_ISSUE_SNAPSHOTS: usize = 500;
 
 pub struct AppRuntime {
     pub config: RwLock<AppConfig>,
     pub state: RwLock<PersistedState>,
     pub polling: RwLock<bool>,
+    pub minimize_to_tray_on_close: AtomicBool,
     pub manual_dnd_until: RwLock<Option<DateTime<Local>>>,
     pub last_sync_at: RwLock<Option<String>>,
     pub last_error: RwLock<Option<String>>,
     pub connected_user: RwLock<Option<GitLabUserInfo>>,
     pub wake_notify: Notify,
+    pub poll_lock: Mutex<()>,
 }
 
 impl AppRuntime {
     pub fn new(config: AppConfig, state: PersistedState) -> Self {
+        let minimize_on_close = config.desktop.minimize_to_tray_on_close;
         let user = if !config.gitlab.username.is_empty() {
             Some(GitLabUserInfo {
                 id: 0,
@@ -48,11 +54,13 @@ impl AppRuntime {
             config: RwLock::new(config),
             state: RwLock::new(state),
             polling: RwLock::new(true),
+            minimize_to_tray_on_close: AtomicBool::new(minimize_on_close),
             manual_dnd_until: RwLock::new(None),
             last_sync_at: RwLock::new(None),
             last_error: RwLock::new(None),
             connected_user: RwLock::new(user),
             wake_notify: Notify::new(),
+            poll_lock: Mutex::new(()),
         }
     }
 
@@ -105,6 +113,9 @@ pub async fn run_single_poll(
     app: &AppHandle,
     runtime: &Arc<AppRuntime>,
 ) -> Result<usize, String> {
+    // Serialize background timer ticks and manual trigger_poll calls to prevent duplicate work/notifications
+    let _poll_guard = runtime.poll_lock.lock().await;
+
     let cfg = runtime.config.read().await.clone();
     if cfg.gitlab.base_url.trim().is_empty() || cfg.gitlab.token.trim().is_empty() {
         *runtime.last_error.write().await = None;
@@ -147,14 +158,17 @@ pub async fn run_single_poll(
     };
 
     let mut state = runtime.state.read().await.clone();
+    let mut state_dirty = false;
     let is_baseline_run = !state.initialized && cfg.rules.silent_first_sync;
 
     // Seamless migration for existing state.json files without last_todo_id / baseline_at
     if state.last_todo_id == 0 && !state.seen_todo_ids.is_empty() {
         state.last_todo_id = state.seen_todo_ids.iter().copied().max().unwrap_or(0);
+        state_dirty = true;
     }
     if state.baseline_at.is_none() {
         state.baseline_at = Some(Utc::now().to_rfc3339());
+        state_dirty = true;
     }
     let baseline_dt = state
         .baseline_at
@@ -185,6 +199,7 @@ pub async fn run_single_poll(
                     if !already_seen {
                         seen_set.insert(todo.id);
                         state.seen_todo_ids.push(todo.id);
+                        state_dirty = true;
                     }
 
                     // Strict high-water mark & baseline timestamp guard:
@@ -211,15 +226,6 @@ pub async fn run_single_poll(
                         }
                     }
 
-                    let actor_username = todo
-                        .author
-                        .as_ref()
-                        .map(|a| a.username.as_str())
-                        .unwrap_or("");
-                    if cfg.rules.ignore_self && !my_username.is_empty() && actor_username == my_username {
-                        continue;
-                    }
-
                     let (event_type, type_label) = match todo.action_name.as_str() {
                         "mentioned" | "directly_addressed" if cfg.rules.todo_mentions => {
                             ("mention", "@我")
@@ -227,6 +233,23 @@ pub async fn run_single_poll(
                         "assigned" if cfg.rules.todo_assigned => ("assign", "指派给我"),
                         _ => continue,
                     };
+
+                    let actor_username = todo
+                        .author
+                        .as_ref()
+                        .map(|a| a.username.as_str())
+                        .unwrap_or("");
+                    // @mention has the highest priority: even self-@ still notifies;
+                    // other self-triggered todos (e.g. assigning an issue to yourself) are skipped when ignore_self is on.
+                    if should_skip_self_action(
+                        cfg.rules.ignore_self,
+                        cfg.rules.allow_self_mention,
+                        event_type,
+                        actor_username,
+                        &my_username,
+                    ) {
+                        continue;
+                    }
 
                     let project = todo
                         .project
@@ -284,12 +307,16 @@ pub async fn run_single_poll(
                     new_events.push(ev);
                 }
 
-                state.last_todo_id = max_todo_id;
+                if max_todo_id > state.last_todo_id {
+                    state.last_todo_id = max_todo_id;
+                    state_dirty = true;
+                }
 
                 // Cap seen_todo_ids to latest 1000
                 if state.seen_todo_ids.len() > 1000 {
                     let drop_count = state.seen_todo_ids.len() - 1000;
                     state.seen_todo_ids.drain(0..drop_count);
+                    state_dirty = true;
                 }
             }
             Err(e) => {
@@ -335,28 +362,88 @@ pub async fn run_single_poll(
                 let mut latest_note_id = prev.last_note_id;
 
                 if !is_baseline_run && prev.updated_at != issue.updated_at {
+                    // Fetch recent notes once so we can resolve exact actors from system notes AND capture new human comments
+                    let fetched_notes = client
+                        .fetch_issue_notes(issue.project_id, issue.iid)
+                        .await
+                        .unwrap_or_default();
+                    let mut new_system_notes = Vec::new();
+                    let mut new_human_notes = Vec::new();
+                    for note in fetched_notes {
+                        if note.id > latest_note_id {
+                            latest_note_id = note.id;
+                        }
+                        if note.id <= prev.last_note_id {
+                            continue;
+                        }
+                        if note.system {
+                            new_system_notes.push(note);
+                        } else {
+                            new_human_notes.push(note);
+                        }
+                    }
+
                     // 1. State change
                     if cfg.rules.watch_state_change && prev.state != issue.state {
-                        let summary = format!("状态变更：{} → {}", prev.state, issue.state);
-                        let mut ev = NotificationEvent {
-                            id: Uuid::new_v4().to_string(),
-                            event_type: "state".to_string(),
-                            type_label: "状态变更".to_string(),
-                            channel: "我的 Issue".to_string(),
-                            project: project_path.clone(),
-                            iid: issue.iid,
-                            title: issue.title.clone(),
-                            actor: "GitLab Issue".to_string(),
-                            summary,
-                            url: issue.web_url.clone(),
-                            created_at: Utc::now().to_rfc3339(),
-                            ding_status: "disabled".to_string(),
-                            error_msg: None,
-                            markdown_preview: String::new(),
+                        let state_actor = new_system_notes
+                            .iter()
+                            .rev()
+                            .find(|n| {
+                                let b = n.body.to_lowercase();
+                                b.contains("closed") || b.contains("reopened")
+                            })
+                            .map(|n| n.author.clone())
+                            .or_else(|| {
+                                if issue.state == "closed" {
+                                    issue.closed_by.clone()
+                                } else {
+                                    None
+                                }
+                            });
+                        let state_actor = match state_actor {
+                            Some(a) => Some(a),
+                            None => {
+                                client
+                                    .fetch_latest_state_actor(issue.project_id, issue.iid)
+                                    .await
+                            }
                         };
-                        let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
-                        ev.markdown_preview = md;
-                        new_events.push(ev);
+                        let actor_username = state_actor
+                            .as_ref()
+                            .map(|a| a.username.as_str())
+                            .unwrap_or("");
+                        if !should_skip_self_action(
+                            cfg.rules.ignore_self,
+                            cfg.rules.allow_self_mention,
+                            "state",
+                            actor_username,
+                            &my_username,
+                        ) {
+                            let actor_display = state_actor
+                                .as_ref()
+                                .map(|a| format!("{} (@{})", a.name, a.username))
+                                .unwrap_or_else(|| "GitLab Issue".to_string());
+                            let summary = format!("状态变更：{} → {}", prev.state, issue.state);
+                            let mut ev = NotificationEvent {
+                                id: Uuid::new_v4().to_string(),
+                                event_type: "state".to_string(),
+                                type_label: "状态变更".to_string(),
+                                channel: "我的 Issue".to_string(),
+                                project: project_path.clone(),
+                                iid: issue.iid,
+                                title: issue.title.clone(),
+                                actor: actor_display,
+                                summary,
+                                url: issue.web_url.clone(),
+                                created_at: Utc::now().to_rfc3339(),
+                                ding_status: "disabled".to_string(),
+                                error_msg: None,
+                                markdown_preview: String::new(),
+                            };
+                            let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
+                            ev.markdown_preview = md;
+                            new_events.push(ev);
+                        }
                     }
 
                     // 2. Label change
@@ -372,115 +459,42 @@ pub async fn run_single_poll(
                             .map(|s| (*s).clone())
                             .collect();
                         if !added.is_empty() || !removed.is_empty() {
-                            let mut parts = Vec::new();
-                            if !added.is_empty() {
-                                parts.push(format!("新增标签：{}", added.join(", ")));
-                            }
-                            if !removed.is_empty() {
-                                parts.push(format!("移除标签：{}", removed.join(", ")));
-                            }
-                            let mut ev = NotificationEvent {
-                                id: Uuid::new_v4().to_string(),
-                                event_type: "label".to_string(),
-                                type_label: "标签变更".to_string(),
-                                channel: "我的 Issue".to_string(),
-                                project: project_path.clone(),
-                                iid: issue.iid,
-                                title: issue.title.clone(),
-                                actor: "GitLab Issue".to_string(),
-                                summary: parts.join("；"),
-                                url: issue.web_url.clone(),
-                                created_at: Utc::now().to_rfc3339(),
-                                ding_status: "disabled".to_string(),
-                                error_msg: None,
-                                markdown_preview: String::new(),
-                            };
-                            let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
-                            ev.markdown_preview = md;
-                            new_events.push(ev);
-                        }
-                    }
-
-                    // 3. Assignee change (skip if Channel 1 already notified "assigned" for this issue)
-                    if cfg.rules.watch_assignee_change
-                        && !(cfg.rules.dedup_same_note
-                            && handled_assigned_issue_ids.contains(&issue.id))
-                    {
-                        let prev_set: HashSet<&String> = prev.assignees.iter().collect();
-                        let curr_set: HashSet<&String> = assignee_names.iter().collect();
-                        if prev_set != curr_set {
-                            let summary = format!(
-                                "指派人变更：{} → {}",
-                                if prev.assignees.is_empty() {
-                                    "无".to_string()
-                                } else {
-                                    prev.assignees.join(", ")
-                                },
-                                if assignee_names.is_empty() {
-                                    "无".to_string()
-                                } else {
-                                    assignee_names.join(", ")
+                            let label_actor = client
+                                .fetch_latest_label_actor(issue.project_id, issue.iid)
+                                .await;
+                            let actor_username = label_actor
+                                .as_ref()
+                                .map(|a| a.username.as_str())
+                                .unwrap_or("");
+                            if !should_skip_self_action(
+                                cfg.rules.ignore_self,
+                                cfg.rules.allow_self_mention,
+                                "label",
+                                actor_username,
+                                &my_username,
+                            ) {
+                                let actor_display = label_actor
+                                    .as_ref()
+                                    .map(|a| format!("{} (@{})", a.name, a.username))
+                                    .unwrap_or_else(|| "GitLab Issue".to_string());
+                                let mut parts = Vec::new();
+                                if !added.is_empty() {
+                                    parts.push(format!("新增标签：{}", added.join(", ")));
                                 }
-                            );
-                            let mut ev = NotificationEvent {
-                                id: Uuid::new_v4().to_string(),
-                                event_type: "assignee".to_string(),
-                                type_label: "指派变更".to_string(),
-                                channel: "我的 Issue".to_string(),
-                                project: project_path.clone(),
-                                iid: issue.iid,
-                                title: issue.title.clone(),
-                                actor: "GitLab Issue".to_string(),
-                                summary,
-                                url: issue.web_url.clone(),
-                                created_at: Utc::now().to_rfc3339(),
-                                ding_status: "disabled".to_string(),
-                                error_msg: None,
-                                markdown_preview: String::new(),
-                            };
-                            let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
-                            ev.markdown_preview = md;
-                            new_events.push(ev);
-                        }
-                    }
-
-                    // 4. New human comments
-                    if cfg.rules.watch_comments {
-                        if let Ok(notes) = client.fetch_issue_notes(issue.project_id, issue.iid).await {
-                            for note in notes {
-                                if note.id > latest_note_id {
-                                    latest_note_id = note.id;
+                                if !removed.is_empty() {
+                                    parts.push(format!("移除标签：{}", removed.join(", ")));
                                 }
-                                if note.id <= prev.last_note_id || note.system {
-                                    continue;
-                                }
-                                if cfg.rules.ignore_self
-                                    && !my_username.is_empty()
-                                    && note.author.username == my_username
-                                {
-                                    continue;
-                                }
-                                if cfg.rules.dedup_same_note && handled_note_ids.contains(&note.id) {
-                                    // Mark matching todo event as deduped
-                                    for ev in &mut new_events {
-                                        if extract_note_id_from_url(&ev.url) == Some(note.id) {
-                                            ev.channel = "Todos (已合并去重)".to_string();
-                                        }
-                                    }
-                                    continue;
-                                }
-
                                 let mut ev = NotificationEvent {
                                     id: Uuid::new_v4().to_string(),
-                                    event_type: "comment".to_string(),
-                                    type_label: "新评论".to_string(),
+                                    event_type: "label".to_string(),
+                                    type_label: "标签变更".to_string(),
                                     channel: "我的 Issue".to_string(),
                                     project: project_path.clone(),
                                     iid: issue.iid,
                                     title: issue.title.clone(),
-                                    actor: format!("{} (@{})", note.author.name, note.author.username),
-                                    summary: truncate_text(&note.body, 280),
-                                    url: format!("{}#note_{}", issue.web_url, note.id),
+                                    actor: actor_display,
+                                    summary: parts.join("；"),
+                                    url: issue.web_url.clone(),
                                     created_at: Utc::now().to_rfc3339(),
                                     ding_status: "disabled".to_string(),
                                     error_msg: None,
@@ -492,24 +506,148 @@ pub async fn run_single_poll(
                             }
                         }
                     }
+
+                    // 3. Assignee change (dedup both same-poll and cross-poll against Channel 1 "assigned" Todo)
+                    if cfg.rules.watch_assignee_change {
+                        let prev_set: HashSet<&String> = prev.assignees.iter().collect();
+                        let curr_set: HashSet<&String> = assignee_names.iter().collect();
+                        let newly_assigned_to_me = !my_username.is_empty()
+                            && !prev_set.contains(&my_username)
+                            && curr_set.contains(&my_username);
+                        let covered_by_todo_channel = cfg.rules.dedup_same_note
+                            && (handled_assigned_issue_ids.contains(&issue.id)
+                                || (cfg.rules.todos_enabled
+                                    && cfg.rules.todo_assigned
+                                    && newly_assigned_to_me));
+
+                        if prev_set != curr_set && !covered_by_todo_channel {
+                            let assignee_actor = new_system_notes
+                                .iter()
+                                .rev()
+                                .find(|n| {
+                                    let b = n.body.to_lowercase();
+                                    b.contains("assigned") || b.contains("unassigned")
+                                })
+                                .map(|n| n.author.clone());
+                            let actor_username = assignee_actor
+                                .as_ref()
+                                .map(|a| a.username.as_str())
+                                .unwrap_or("");
+                            if !should_skip_self_action(
+                                cfg.rules.ignore_self,
+                                cfg.rules.allow_self_mention,
+                                "assignee",
+                                actor_username,
+                                &my_username,
+                            ) {
+                                let actor_display = assignee_actor
+                                    .as_ref()
+                                    .map(|a| format!("{} (@{})", a.name, a.username))
+                                    .unwrap_or_else(|| "GitLab Issue".to_string());
+                                let summary = format!(
+                                    "指派人变更：{} → {}",
+                                    if prev.assignees.is_empty() {
+                                        "无".to_string()
+                                    } else {
+                                        prev.assignees.join(", ")
+                                    },
+                                    if assignee_names.is_empty() {
+                                        "无".to_string()
+                                    } else {
+                                        assignee_names.join(", ")
+                                    }
+                                );
+                                let mut ev = NotificationEvent {
+                                    id: Uuid::new_v4().to_string(),
+                                    event_type: "assignee".to_string(),
+                                    type_label: "指派变更".to_string(),
+                                    channel: "我的 Issue".to_string(),
+                                    project: project_path.clone(),
+                                    iid: issue.iid,
+                                    title: issue.title.clone(),
+                                    actor: actor_display,
+                                    summary,
+                                    url: issue.web_url.clone(),
+                                    created_at: Utc::now().to_rfc3339(),
+                                    ding_status: "disabled".to_string(),
+                                    error_msg: None,
+                                    markdown_preview: String::new(),
+                                };
+                                let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
+                                ev.markdown_preview = md;
+                                new_events.push(ev);
+                            }
+                        }
+                    }
+
+                    // 4. New human comments
+                    if cfg.rules.watch_comments {
+                        for note in new_human_notes {
+                            let is_self_comment = !my_username.is_empty()
+                                && note.author.username.eq_ignore_ascii_case(&my_username);
+                            let mentions_me = !my_username.is_empty()
+                                && note
+                                    .body
+                                    .to_lowercase()
+                                    .contains(&format!("@{}", my_username.to_lowercase()));
+                            if cfg.rules.ignore_self
+                                && is_self_comment
+                                && !(cfg.rules.allow_self_mention && mentions_me)
+                            {
+                                continue;
+                            }
+                            if cfg.rules.dedup_same_note && handled_note_ids.contains(&note.id) {
+                                // Mark matching todo event as deduped
+                                for ev in &mut new_events {
+                                    if extract_note_id_from_url(&ev.url) == Some(note.id) {
+                                        ev.channel = "Todos (已合并去重)".to_string();
+                                    }
+                                }
+                                continue;
+                            }
+
+                            let mut ev = NotificationEvent {
+                                id: Uuid::new_v4().to_string(),
+                                event_type: "comment".to_string(),
+                                type_label: "新评论".to_string(),
+                                channel: "我的 Issue".to_string(),
+                                project: project_path.clone(),
+                                iid: issue.iid,
+                                title: issue.title.clone(),
+                                actor: format!("{} (@{})", note.author.name, note.author.username),
+                                summary: truncate_text(&note.body, 280),
+                                url: format!("{}#note_{}", issue.web_url, note.id),
+                                created_at: Utc::now().to_rfc3339(),
+                                ding_status: "disabled".to_string(),
+                                error_msg: None,
+                                markdown_preview: String::new(),
+                            };
+                            let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
+                            ev.markdown_preview = md;
+                            new_events.push(ev);
+                        }
+                    }
                 }
 
-                state.issue_snapshots.insert(
-                    issue.id,
-                    IssueSnapshot {
-                        issue_id: issue.id,
-                        project_id: issue.project_id,
-                        project_path,
-                        iid: issue.iid,
-                        title: issue.title,
-                        state: issue.state,
-                        labels: issue_label_names,
-                        assignees: assignee_names,
-                        updated_at: issue.updated_at,
-                        last_note_id: latest_note_id,
-                        web_url: issue.web_url,
-                    },
-                );
+                if prev.updated_at != issue.updated_at || latest_note_id != prev.last_note_id {
+                    state.issue_snapshots.insert(
+                        issue.id,
+                        IssueSnapshot {
+                            issue_id: issue.id,
+                            project_id: issue.project_id,
+                            project_path,
+                            iid: issue.iid,
+                            title: issue.title,
+                            state: issue.state,
+                            labels: issue_label_names,
+                            assignees: assignee_names,
+                            updated_at: issue.updated_at,
+                            last_note_id: latest_note_id,
+                            web_url: issue.web_url,
+                        },
+                    );
+                    state_dirty = true;
+                }
             } else {
                 // First time seeing this issue: record baseline snapshot (including latest note id)
                 let mut latest_note_id = 0;
@@ -534,18 +672,35 @@ pub async fn run_single_poll(
                         web_url: issue.web_url,
                     },
                 );
+                state_dirty = true;
             }
+        }
+
+        // Cap issue_snapshots to prevent unbounded RAM & state.json growth over months
+        if state.issue_snapshots.len() > MAX_ISSUE_SNAPSHOTS {
+            let mut entries: Vec<(u64, String)> = state
+                .issue_snapshots
+                .iter()
+                .map(|(id, snap)| (*id, snap.updated_at.clone()))
+                .collect();
+            entries.sort_by(|a, b| b.1.cmp(&a.1));
+            for (stale_id, _) in entries.into_iter().skip(MAX_ISSUE_SNAPSHOTS) {
+                state.issue_snapshots.remove(&stale_id);
+            }
+            state_dirty = true;
         }
     }
 
     if !state.initialized {
         state.initialized = true;
+        state_dirty = true;
     }
 
     // ==================== DND & DISPATCH ====================
     let manual_until = *runtime.manual_dnd_until.read().await;
     let now = Local::now();
     let in_dnd = is_in_dnd(&cfg.dnd, manual_until, now);
+    let mut flushed_digest = false;
 
     // If we are no longer in DND and have queued digest events, flush them as one summary!
     if !in_dnd && !state.pending_digest_ids.is_empty() && cfg.dingtalk.enabled {
@@ -559,16 +714,38 @@ pub async fn run_single_poll(
 
         if !queued.is_empty() {
             let (title, md) = dingtalk::build_digest_markdown(&queued, &cfg.dingtalk);
-            if dingtalk::send_markdown(&cfg.dingtalk, &title, &md).await.is_ok() {
-                for ev in &mut state.events {
-                    if digest_ids.contains(&ev.id) {
-                        ev.ding_status = "sent".to_string();
+            match dingtalk::send_markdown(&cfg.dingtalk, &title, &md).await {
+                Ok(_) => {
+                    for ev in &mut state.events {
+                        if digest_ids.contains(&ev.id) {
+                            ev.ding_status = "sent".to_string();
+                            ev.error_msg = None;
+                        }
+                    }
+                    state.pending_digest_ids.clear();
+                    flushed_digest = true;
+                    state_dirty = true;
+                    if cfg.desktop.system_notification {
+                        let _ = send_os_notification(
+                            app,
+                            &format!("🌙 免打扰汇总已补发（共 {} 条）", queued.len()),
+                            "已将免打扰期间积压的 Issue 动态汇总发送至钉钉机器人。",
+                        );
                     }
                 }
-                state.pending_digest_ids.clear();
+                Err(err) => {
+                    eprintln!("免打扰汇总补发失败: {err}");
+                    for ev in &mut state.events {
+                        if digest_ids.contains(&ev.id) {
+                            ev.error_msg = Some(format!("汇总补发失败：{err}"));
+                        }
+                    }
+                    state_dirty = true;
+                }
             }
         } else {
             state.pending_digest_ids.clear();
+            state_dirty = true;
         }
     }
 
@@ -621,6 +798,11 @@ pub async fn run_single_poll(
         }
     }
 
+    let events_changed = dispatched_count > 0 || flushed_digest;
+    if dispatched_count > 0 {
+        state_dirty = true;
+    }
+
     // Prepend newest events & cap to 200
     for ev in new_events.into_iter().rev() {
         state.events.insert(0, ev);
@@ -629,13 +811,22 @@ pub async fn run_single_poll(
         state.events.truncate(200);
     }
 
-    // Persist state & update runtime
-    *runtime.state.write().await = state.clone();
-    let _ = storage::save_state(app, &state);
+    // Only write state.json & emit full events payload when data actually changed
+    if state_dirty {
+        *runtime.state.write().await = state.clone();
+        let app_clone = app.clone();
+        let state_to_save = state.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let _ = storage::save_state(&app_clone, &state_to_save);
+        })
+        .await;
+    }
     *runtime.last_sync_at.write().await = Some(Utc::now().to_rfc3339());
     *runtime.last_error.write().await = None;
 
-    let _ = app.emit("events-updated", &state.events);
+    if events_changed {
+        let _ = app.emit("events-updated", &state.events);
+    }
     let _ = app.emit("status-updated", runtime.status().await);
 
     Ok(dispatched_count)
@@ -648,6 +839,23 @@ pub fn send_os_notification(app: &AppHandle, title: &str, body: &str) -> Result<
         .body(body)
         .show()
         .map_err(|e| format!("系统通知发送失败: {e}"))
+}
+
+fn should_skip_self_action(
+    ignore_self: bool,
+    allow_self_mention: bool,
+    event_type: &str,
+    actor_username: &str,
+    my_username: &str,
+) -> bool {
+    if !ignore_self || my_username.is_empty() || actor_username.is_empty() {
+        return false;
+    }
+    // When allow_self_mention is enabled, @mention has highest priority (even self-@ still notifies)
+    if allow_self_mention && event_type == "mention" {
+        return false;
+    }
+    actor_username.eq_ignore_ascii_case(my_username)
 }
 
 fn should_notify_todo(
@@ -719,5 +927,24 @@ mod tests {
             5000,
             Some(baseline),
         ));
+    }
+
+    #[test]
+    fn ignore_self_skips_own_actions_except_mentions() {
+        // Own close / label / assignee / assign -> skipped when ignore_self = true
+        assert!(should_skip_self_action(true, true, "state", "chenxiaolong", "chenxiaolong"));
+        assert!(should_skip_self_action(true, true, "label", "chenxiaolong", "chenxiaolong"));
+        assert!(should_skip_self_action(true, true, "assignee", "chenxiaolong", "chenxiaolong"));
+        assert!(should_skip_self_action(true, true, "assign", "chenxiaolong", "chenxiaolong"));
+
+        // Self-@mention -> STILL NOTIFIES when allow_self_mention = true; skipped when false
+        assert!(!should_skip_self_action(true, true, "mention", "chenxiaolong", "chenxiaolong"));
+        assert!(should_skip_self_action(true, false, "mention", "chenxiaolong", "chenxiaolong"));
+
+        // Other people's actions -> always notify
+        assert!(!should_skip_self_action(true, true, "state", "zhanglijin", "chenxiaolong"));
+
+        // Unknown actor (empty) -> do not accidentally swallow
+        assert!(!should_skip_self_action(true, true, "state", "", "chenxiaolong"));
     }
 }

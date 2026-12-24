@@ -36,11 +36,11 @@ export function formatActionHeadline(event: NotificationEvent): string {
     case "comment":
       return real ? `${name} 评论了 Issue` : "Issue 有新评论";
     case "state":
-      return "Issue 状态已变更";
+      return real ? `${name} 变更了 Issue 状态` : "Issue 状态已变更";
     case "label":
-      return "Issue 标签已变更";
+      return real ? `${name} 变更了 Issue 标签` : "Issue 标签已变更";
     case "assignee":
-      return "Issue 指派人已变更";
+      return real ? `${name} 变更了 Issue 指派人` : "Issue 指派人已变更";
     default:
       return real ? `${name} 更新了 Issue` : "Issue 有新动态";
   }
