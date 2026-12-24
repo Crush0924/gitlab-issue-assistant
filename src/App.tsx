@@ -3,7 +3,9 @@ import {
   Avatar,
   Badge,
   Button,
+  ConfigProvider,
   Divider,
+  Flex,
   Layout,
   Menu,
   Space,
@@ -12,7 +14,9 @@ import {
   Tooltip,
   Typography,
   message,
+  theme as antdTheme,
 } from "antd";
+import zhCN from "antd/locale/zh_CN";
 import {
   BellOutlined,
   BorderOutlined,
@@ -20,9 +24,10 @@ import {
   IssuesCloseOutlined,
   LineOutlined,
   MoonOutlined,
-  ReloadOutlined,
   SettingOutlined,
+  SunOutlined,
   SwitcherOutlined,
+  SyncOutlined,
   UserOutlined,
 } from "@ant-design/icons";
 import { listen } from "@tauri-apps/api/event";
@@ -36,6 +41,8 @@ import { SettingsView } from "./components/SettingsView";
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
+
+const THEME_STORAGE_KEY = "gitlab_assistant_theme_mode";
 
 const DEFAULT_CONFIG: AppConfig = {
   gitlab: {
@@ -93,6 +100,15 @@ const DEFAULT_STATUS: RuntimeStatus = {
 };
 
 export const App: React.FC = () => {
+  const [themeMode, setThemeMode] = useState<"light" | "dark">(() => {
+    try {
+      return localStorage.getItem(THEME_STORAGE_KEY) === "dark"
+        ? "dark"
+        : "light";
+    } catch {
+      return "light";
+    }
+  });
   const [activeTab, setActiveTab] = useState<string>("dashboard");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
@@ -106,6 +122,15 @@ export const App: React.FC = () => {
     x: 0,
     y: 0,
   });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = themeMode;
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [themeMode]);
 
   useEffect(() => {
     let unlistenEvents: (() => void) | undefined;
@@ -199,12 +224,12 @@ export const App: React.FC = () => {
     try {
       const count = await api.triggerPoll();
       if (count > 0) {
-        message.success(`检查完成，捕获到 ${count} 条新变动`);
+        message.success(`同步完成，捕获到 ${count} 条新动态`);
       } else {
-        message.info("检查完成，暂无新变动");
+        message.info("同步完成，暂无新动态");
       }
     } catch (err) {
-      message.error(`检查失败：${err}`);
+      message.error(`同步失败：${err}`);
     } finally {
       setPollingNow(false);
     }
@@ -220,12 +245,21 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleToggleManualDnd = async () => {
+  const handleToggleManualDnd = async (enabled?: boolean) => {
     try {
-      const nextMinutes = status.manualDndUntil ? null : 60;
+      const nextMinutes =
+        typeof enabled === "boolean"
+          ? enabled
+            ? 60
+            : null
+          : status.manualDndUntil
+          ? null
+          : 60;
       const st = await api.setManualDnd(nextMinutes);
       setStatus(st);
-      message.info(nextMinutes ? "已开启临时免打扰（1 小时）" : "已取消临时免打扰");
+      message.info(
+        nextMinutes ? "已开启临时免打扰（1 小时）" : "已取消临时免打扰"
+      );
     } catch (err) {
       message.error(String(err));
     }
@@ -251,6 +285,8 @@ export const App: React.FC = () => {
     message.success("已清空通知记录");
   };
 
+  const isDark = themeMode === "dark";
+
   const statusBadge = !status.polling ? (
     <Badge status="default" text="已暂停" />
   ) : status.inDnd ? (
@@ -260,319 +296,377 @@ export const App: React.FC = () => {
   );
 
   return (
-    <Layout className="app-layout">
-      <Sider
-        width={220}
-        theme="light"
-        className="app-sider"
-        style={{
-          borderRight: "1px solid #f0f0f0",
-        }}
-      >
-        <div
-          onMouseDown={handleHeaderMouseDown}
-          style={{
-            height: 56,
-            padding: "0 16px",
-            display: "flex",
-            alignItems: "center",
-            gap: 10,
-            borderBottom: "1px solid #f0f0f0",
-            userSelect: "none",
-            cursor: "default",
-          }}
-        >
-          <Avatar
-            size={30}
-            style={{ backgroundColor: "#1677ff", pointerEvents: "none" }}
-            icon={<BellOutlined />}
-          />
-          <div style={{ pointerEvents: "none" }}>
-            <div style={{ fontWeight: 600, fontSize: 14, lineHeight: 1.2 }}>
-              GitLab Issue 助手
-            </div>
-            <Text type="secondary" style={{ fontSize: 11 }}>
-              双通道 · 钉钉通知
-            </Text>
-          </div>
-        </div>
-
-        <Menu
-          mode="inline"
-          selectedKeys={[activeTab]}
-          onClick={({ key }) => setActiveTab(key)}
-          style={{ borderInlineEnd: 0, flex: 1, paddingTop: 8 }}
-          items={[
-            {
-              key: "dashboard",
-              icon: <BellOutlined />,
-              label: (
-                <div
-                  style={{
-                    display: "flex",
-                    justifyContent: "space-between",
-                    alignItems: "center",
-                  }}
-                >
-                  <span>通知看板</span>
-                  {events.length > 0 && (
-                    <Badge count={events.length} size="small" color="#1677ff" />
-                  )}
-                </div>
-              ),
-            },
-            {
-              key: "issues",
-              icon: <IssuesCloseOutlined />,
-              label: "我的 Issue",
-            },
-          ]}
-        />
-
-        <div
-          style={{
-            padding: 12,
-            borderTop: "1px solid #f0f0f0",
-            display: "flex",
-            flexDirection: "column",
-            gap: 10,
-          }}
-        >
+    <ConfigProvider
+      locale={zhCN}
+      theme={{
+        algorithm: isDark
+          ? antdTheme.darkAlgorithm
+          : antdTheme.defaultAlgorithm,
+        token: {
+          colorPrimary: "#1677ff",
+          borderRadius: 8,
+        },
+      }}
+    >
+      <Layout className="app-layout">
+        <Sider width={232} theme={themeMode} className="app-sider">
+          {/* Brand Header */}
           <div
+            onMouseDown={handleHeaderMouseDown}
             style={{
-              padding: 10,
-              borderRadius: 8,
-              background: "#fafafa",
-              border: "1px solid #f0f0f0",
+              height: 56,
+              padding: "0 16px",
+              display: "flex",
+              alignItems: "center",
+              gap: 10,
+              borderBottom: "1px solid var(--app-border)",
+              userSelect: "none",
+              cursor: "default",
             }}
           >
-            <Space size={8}>
-              <Avatar
-                size={28}
-                src={status.connectedUser?.avatarUrl || undefined}
-                icon={<UserOutlined />}
-                style={{ backgroundColor: "#1677ff" }}
-              />
-              <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12, fontWeight: 600 }}>
-                  {status.connectedUser?.name || "未连接 GitLab"}
-                </div>
-                <Text
-                  type="secondary"
-                  style={{ fontSize: 11, display: "block", maxWidth: 130 }}
-                  ellipsis
-                >
-                  {status.connectedUser
-                    ? `@${status.connectedUser.username}`
-                    : "请在设置中配置 Token"}
-                </Text>
+            <Avatar
+              size={30}
+              style={{ backgroundColor: "#1677ff", pointerEvents: "none" }}
+              icon={<BellOutlined />}
+            />
+            <div style={{ pointerEvents: "none" }}>
+              <div
+                style={{
+                  fontWeight: 600,
+                  fontSize: 14,
+                  lineHeight: 1.2,
+                  color: "var(--app-text)",
+                }}
+              >
+                GitLab Issue 助手
               </div>
-            </Space>
-            <div
-              style={{
-                marginTop: 10,
-                paddingTop: 8,
-                borderTop: "1px solid #f0f0f0",
-                display: "flex",
-                justifyContent: "space-between",
-                alignItems: "center",
-                fontSize: 12,
-              }}
-            >
-              <Text type="secondary">后台轮询</Text>
-              <Switch
-                checked={status.polling}
-                onChange={handleTogglePolling}
-              />
-            </div>
-          </div>
-
-          <div style={{ fontSize: 12, padding: "0 4px" }}>
-            <div style={{ display: "flex", justifyContent: "space-between" }}>
-              <Text type="secondary">通知时段</Text>
-              <Text>
-                {config.dnd.enabled
-                  ? `${config.dnd.startTime}-${config.dnd.endTime}`
-                  : "全天"}
+              <Text type="secondary" style={{ fontSize: 11 }}>
+                双通道 · 钉钉通知
               </Text>
             </div>
+          </div>
+
+          {/* Primary Navigation */}
+          <Menu
+            mode="inline"
+            theme={themeMode}
+            selectedKeys={[activeTab]}
+            onClick={({ key }) => setActiveTab(key)}
+            style={{
+              borderInlineEnd: 0,
+              flex: 1,
+              paddingTop: 8,
+              background: "transparent",
+            }}
+            items={[
+              {
+                key: "dashboard",
+                icon: <BellOutlined />,
+                label: (
+                  <div
+                    style={{
+                      display: "flex",
+                      justifyContent: "space-between",
+                      alignItems: "center",
+                    }}
+                  >
+                    <span>通知看板</span>
+                    {events.length > 0 && (
+                      <Badge
+                        count={events.length}
+                        size="small"
+                        color="#1677ff"
+                      />
+                    )}
+                  </div>
+                ),
+              },
+              {
+                key: "issues",
+                icon: <IssuesCloseOutlined />,
+                label: "我的 Issue",
+              },
+            ]}
+          />
+
+          {/* Bottom Left Unified Control Card (Plan A) */}
+          <div
+            style={{
+              padding: 12,
+              borderTop: "1px solid var(--app-border)",
+              display: "flex",
+              flexDirection: "column",
+              gap: 10,
+            }}
+          >
+            <div
+              style={{
+                padding: 10,
+                borderRadius: 10,
+                background: "var(--app-surface-subtle)",
+                border: "1px solid var(--app-border)",
+                display: "flex",
+                flexDirection: "column",
+                gap: 10,
+              }}
+            >
+              {/* Account Row + Settings Gear on the right */}
+              <Flex justify="space-between" align="center" gap={8}>
+                <Space size={8} style={{ minWidth: 0 }}>
+                  <Avatar
+                    size={30}
+                    src={status.connectedUser?.avatarUrl || undefined}
+                    icon={<UserOutlined />}
+                    style={{ backgroundColor: "#1677ff", flexShrink: 0 }}
+                  />
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 600,
+                        color: "var(--app-text)",
+                        lineHeight: 1.25,
+                      }}
+                    >
+                      {status.connectedUser?.name || "未连接 GitLab"}
+                    </div>
+                    <Text
+                      type="secondary"
+                      style={{ fontSize: 11, display: "block", maxWidth: 112 }}
+                      ellipsis
+                    >
+                      {status.connectedUser
+                        ? `@${status.connectedUser.username}`
+                        : "点击右侧齿轮配置"}
+                    </Text>
+                  </div>
+                </Space>
+
+                <Tooltip
+                  title={
+                    updater.availableUpdate
+                      ? `系统设置（发现新版本 v${updater.availableUpdate.version}）`
+                      : "系统设置"
+                  }
+                >
+                  <Badge dot={Boolean(updater.availableUpdate)} offset={[-2, 2]}>
+                    <Button
+                      icon={<SettingOutlined />}
+                      onClick={() => setSettingsOpen(true)}
+                    />
+                  </Badge>
+                </Tooltip>
+              </Flex>
+
+              <Divider style={{ margin: 0 }} />
+
+              {/* Polling Switch */}
+              <Flex justify="space-between" align="center" style={{ fontSize: 12 }}>
+                <Space size={6}>
+                  <BellOutlined style={{ color: "var(--app-text-muted)" }} />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    后台轮询
+                  </Text>
+                </Space>
+                <Switch
+                  checked={status.polling}
+                  onChange={handleTogglePolling}
+                />
+              </Flex>
+
+              {/* Temporary DND 1h Switch */}
+              <Flex justify="space-between" align="center" style={{ fontSize: 12 }}>
+                <Space size={6}>
+                  <MoonOutlined style={{ color: "var(--app-text-muted)" }} />
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    临时免打扰 1h
+                  </Text>
+                </Space>
+                <Switch
+                  checked={Boolean(status.manualDndUntil)}
+                  onChange={(checked) => void handleToggleManualDnd(checked)}
+                />
+              </Flex>
+
+              {/* Explicit Sync GitLab Button */}
+              <Button
+                block
+                icon={<SyncOutlined spin={pollingNow} />}
+                loading={pollingNow}
+                onClick={() => void handleManualPoll()}
+              >
+                同步 GitLab 动态
+              </Button>
+            </div>
+
+            {/* Schedule & DingTalk Summary */}
+            <div style={{ fontSize: 12, padding: "0 4px" }}>
+              <Flex justify="space-between" align="center">
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  通知时段
+                </Text>
+                <Text style={{ fontSize: 12 }}>
+                  {config.dnd.enabled
+                    ? `${config.dnd.startTime}-${config.dnd.endTime}`
+                    : "全天"}
+                </Text>
+              </Flex>
+              <Flex
+                justify="space-between"
+                align="center"
+                style={{ marginTop: 4 }}
+              >
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  钉钉推送
+                </Text>
+                <Tag
+                  color={config.dingtalk.enabled ? "success" : "default"}
+                  style={{ marginInlineEnd: 0 }}
+                >
+                  {config.dingtalk.enabled ? "已启用" : "未启用"}
+                </Tag>
+              </Flex>
+            </div>
+          </div>
+        </Sider>
+
+        <Layout style={{ background: "var(--app-bg)" }}>
+          {/* Ultra-Clean Minimal Header */}
+          <Header
+            onMouseDown={handleHeaderMouseDown}
+            style={{
+              height: 56,
+              lineHeight: "56px",
+              background: "var(--app-surface)",
+              borderBottom: "1px solid var(--app-border)",
+              padding: "0 12px 0 20px",
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              userSelect: "none",
+              cursor: "default",
+            }}
+          >
             <div
               style={{
                 display: "flex",
-                justifyContent: "space-between",
-                marginTop: 4,
+                alignItems: "center",
+                flex: 1,
+                height: "100%",
               }}
             >
-              <Text type="secondary">钉钉推送</Text>
-              <Tag
-                color={config.dingtalk.enabled ? "success" : "default"}
-                style={{ marginInlineEnd: 0 }}
-              >
-                {config.dingtalk.enabled ? "已启用" : "未启用"}
-              </Tag>
+              <span style={{ pointerEvents: "none" }}>{statusBadge}</span>
             </div>
-          </div>
-        </div>
-      </Sider>
 
-      <Layout>
-        <Header
-          onMouseDown={handleHeaderMouseDown}
-          style={{
-            height: 56,
-            lineHeight: "56px",
-            background: "#fff",
-            borderBottom: "1px solid #f0f0f0",
-            padding: "0 12px 0 20px",
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-            userSelect: "none",
-            cursor: "default",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", flex: 1, height: "100%" }}>
-            <span style={{ pointerEvents: "none" }}>{statusBadge}</span>
-          </div>
-
-          <Space size={6} style={{ flexShrink: 0 }}>
-            <Tooltip
-              title={
-                status.manualDndUntil
-                  ? "点击取消临时免打扰"
-                  : "临时开启 1 小时免打扰"
-              }
-            >
-              <Button
-                type={status.manualDndUntil ? "primary" : "default"}
-                ghost={Boolean(status.manualDndUntil)}
-                icon={<MoonOutlined />}
-                onClick={handleToggleManualDnd}
-              >
-                {status.manualDndUntil ? "取消免打扰" : "免打扰 1h"}
-              </Button>
-            </Tooltip>
-            <Button
-              icon={<ReloadOutlined />}
-              loading={pollingNow}
-              onClick={handleManualPoll}
-            >
-              立即检查
-            </Button>
-
-            <Tooltip
-              title={
-                updater.availableUpdate
-                  ? `系统设置（发现新版本 v${updater.availableUpdate.version}）`
-                  : "系统设置"
-              }
-            >
-              <Badge dot={Boolean(updater.availableUpdate)} offset={[-2, 2]}>
-                <Button
-                  icon={<SettingOutlined />}
-                  onClick={() => setSettingsOpen(true)}
-                />
-              </Badge>
-            </Tooltip>
-
-            {updater.availableUpdate && (
-              <Tooltip
-                title={
-                  updater.phase === "ready"
-                    ? `v${updater.availableUpdate.version} 已下载完成，点击立即安装并重启`
-                    : updater.phase === "downloading"
-                    ? `正在下载 v${updater.availableUpdate.version} (${updater.downloadPercent}%)`
-                    : `发现新版本 v${updater.availableUpdate.version}，点击立即更新`
-                }
-              >
-                <Button
-                  type="primary"
-                  className="header-update-btn"
-                  loading={
-                    updater.phase === "downloading" ||
-                    updater.phase === "installing"
+            <Space size={8} style={{ flexShrink: 0 }}>
+              {updater.availableUpdate && (
+                <Tooltip
+                  title={
+                    updater.phase === "ready"
+                      ? `v${updater.availableUpdate.version} 已下载完成，点击立即安装并重启`
+                      : updater.phase === "downloading"
+                      ? `正在下载 v${updater.availableUpdate.version} (${updater.downloadPercent}%)`
+                      : `发现新版本 v${updater.availableUpdate.version}，点击立即更新`
                   }
-                  onClick={() => void updater.triggerPrimaryAction()}
                 >
-                  {updater.phase === "downloading"
-                    ? `Update ${updater.downloadPercent}%`
-                    : updater.phase === "ready"
-                    ? "Install"
-                    : updater.phase === "installing"
-                    ? "Installing..."
-                    : "Update"}
-                </Button>
-              </Tooltip>
-            )}
-
-            <Divider type="vertical" style={{ margin: "0 4px" }} />
-
-            <button
-              type="button"
-              className="win-ctrl-btn"
-              title="最小化"
-              onClick={handleWindowMinimize}
-            >
-              <LineOutlined style={{ fontSize: 12 }} />
-            </button>
-            <button
-              type="button"
-              className="win-ctrl-btn"
-              title={isMaximized ? "还原" : "最大化"}
-              onClick={() => void handleWindowToggleMaximize()}
-            >
-              {isMaximized ? (
-                <SwitcherOutlined style={{ fontSize: 12 }} />
-              ) : (
-                <BorderOutlined style={{ fontSize: 12 }} />
+                  <Button
+                    type="primary"
+                    className="header-update-btn"
+                    loading={
+                      updater.phase === "downloading" ||
+                      updater.phase === "installing"
+                    }
+                    onClick={() => void updater.triggerPrimaryAction()}
+                  >
+                    {updater.phase === "downloading"
+                      ? `Update ${updater.downloadPercent}%`
+                      : updater.phase === "ready"
+                      ? "Install"
+                      : updater.phase === "installing"
+                      ? "Installing..."
+                      : "Update"}
+                  </Button>
+                </Tooltip>
               )}
-            </button>
-            <button
-              type="button"
-              className="win-ctrl-btn win-close"
-              title="关闭"
-              onClick={handleWindowClose}
-            >
-              <CloseOutlined style={{ fontSize: 12 }} />
-            </button>
-          </Space>
-        </Header>
 
-        <Content
-          style={{
-            padding: 20,
-            overflowY: "auto",
-            maxHeight: "calc(100vh - 56px)",
-          }}
-        >
-          {activeTab === "dashboard" && (
-            <DashboardView
-              config={config}
-              status={status}
-              events={events}
-              onRetryEvent={handleRetryEvent}
-              onClearEvents={handleClearEvents}
-              onCancelManualDnd={handleToggleManualDnd}
-              onGoSettings={() => setSettingsOpen(true)}
-            />
-          )}
-          {activeTab === "issues" && (
-            <IssuesView
-              config={config}
-              onGoSettings={() => setSettingsOpen(true)}
-            />
-          )}
-        </Content>
+              <Tooltip title={isDark ? "切换为浅色主题" : "切换为深色主题"}>
+                <Button
+                  icon={isDark ? <SunOutlined /> : <MoonOutlined />}
+                  onClick={() => setThemeMode(isDark ? "light" : "dark")}
+                />
+              </Tooltip>
+
+              <Divider type="vertical" style={{ margin: "0 2px" }} />
+
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                title="最小化"
+                onClick={handleWindowMinimize}
+              >
+                <LineOutlined style={{ fontSize: 12 }} />
+              </button>
+              <button
+                type="button"
+                className="win-ctrl-btn"
+                title={isMaximized ? "还原" : "最大化"}
+                onClick={() => void handleWindowToggleMaximize()}
+              >
+                {isMaximized ? (
+                  <SwitcherOutlined style={{ fontSize: 12 }} />
+                ) : (
+                  <BorderOutlined style={{ fontSize: 12 }} />
+                )}
+              </button>
+              <button
+                type="button"
+                className="win-ctrl-btn win-close"
+                title="关闭"
+                onClick={handleWindowClose}
+              >
+                <CloseOutlined style={{ fontSize: 12 }} />
+              </button>
+            </Space>
+          </Header>
+
+          <Content
+            style={{
+              padding: 20,
+              overflowY: "auto",
+              maxHeight: "calc(100vh - 56px)",
+              background: "var(--app-bg)",
+            }}
+          >
+            {activeTab === "dashboard" && (
+              <DashboardView
+                config={config}
+                status={status}
+                events={events}
+                onRetryEvent={handleRetryEvent}
+                onClearEvents={handleClearEvents}
+                onCancelManualDnd={() => handleToggleManualDnd(false)}
+                onGoSettings={() => setSettingsOpen(true)}
+              />
+            )}
+            {activeTab === "issues" && (
+              <IssuesView
+                config={config}
+                isDark={isDark}
+                onGoSettings={() => setSettingsOpen(true)}
+              />
+            )}
+          </Content>
+        </Layout>
+
+        <SettingsView
+          open={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          config={config}
+          onSave={handleSaveConfig}
+          updater={updater}
+        />
       </Layout>
-
-      <SettingsView
-        open={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        config={config}
-        onSave={handleSaveConfig}
-        updater={updater}
-      />
-    </Layout>
+    </ConfigProvider>
   );
 };
 

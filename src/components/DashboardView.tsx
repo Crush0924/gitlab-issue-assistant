@@ -358,7 +358,7 @@ export const DashboardView: React.FC<Props> = ({
                         style={{
                           fontWeight: 600,
                           fontSize: 14.5,
-                          color: "#1f1f1f",
+                          color: "var(--app-text)",
                           lineHeight: 1.45,
                           marginBottom: summary ? 6 : 0,
                         }}
@@ -370,9 +370,9 @@ export const DashboardView: React.FC<Props> = ({
                       {summary && (
                         <div
                           style={{
-                            borderLeft: `3px solid ${meta.iconColor}44`,
+                            borderLeft: `3px solid ${meta.iconColor}66`,
                             paddingLeft: 10,
-                            color: "#595959",
+                            color: "var(--app-text-secondary)",
                             fontSize: 13,
                             lineHeight: 1.55,
                             display: "-webkit-box",

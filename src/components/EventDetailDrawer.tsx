@@ -164,8 +164,8 @@ export const EventDetailDrawer: React.FC<Props> = ({
           <Card
             size="small"
             style={{
-              background: "#fafbfd",
-              borderColor: "#e6ebf2",
+              background: "var(--app-surface-subtle)",
+              borderColor: "var(--app-border)",
               borderRadius: 8,
             }}
             styles={{ body: { padding: "10px 14px" } }}
@@ -176,7 +176,7 @@ export const EventDetailDrawer: React.FC<Props> = ({
                 paddingLeft: 10,
                 fontSize: 13,
                 lineHeight: 1.65,
-                color: "#262626",
+                color: "var(--app-text)",
                 whiteSpace: "pre-wrap",
                 wordBreak: "break-word",
               }}
@@ -249,10 +249,10 @@ export const EventDetailDrawer: React.FC<Props> = ({
           </Text>
           <div
             style={{
-              background: "#f2f4f7",
+              background: "var(--app-chat-bg)",
               borderRadius: 10,
               padding: 14,
-              border: "1px solid #e5e8ef",
+              border: "1px solid var(--app-chat-border)",
             }}
           >
             <Flex gap={10} align="flex-start">
@@ -283,18 +283,18 @@ export const EventDetailDrawer: React.FC<Props> = ({
 
                 <div
                   style={{
-                    background: "#ffffff",
+                    background: "var(--app-surface)",
                     borderRadius: 10,
                     padding: "12px 14px",
-                    border: "1px solid #e8ecf2",
-                    boxShadow: "0 1px 2px rgba(0, 0, 0, 0.03)",
+                    border: "1px solid var(--app-border)",
+                    boxShadow: "0 1px 2px rgba(0, 0, 0, 0.04)",
                   }}
                 >
                   <div
                     style={{
                       fontWeight: 600,
                       fontSize: 14,
-                      color: "#1f1f1f",
+                      color: "var(--app-text)",
                       marginBottom: 6,
                     }}
                   >
@@ -304,7 +304,7 @@ export const EventDetailDrawer: React.FC<Props> = ({
                     style={{
                       fontWeight: 600,
                       fontSize: 13,
-                      color: "#262626",
+                      color: "var(--app-text)",
                       marginBottom: summary ? 8 : 0,
                     }}
                   >
@@ -314,9 +314,9 @@ export const EventDetailDrawer: React.FC<Props> = ({
                   {summary && (
                     <div
                       style={{
-                        borderLeft: "3px solid #d9dfe8",
+                        borderLeft: "3px solid var(--app-border-strong)",
                         paddingLeft: 8,
-                        color: "#595959",
+                        color: "var(--app-text-secondary)",
                         fontSize: 12.5,
                         lineHeight: 1.6,
                         whiteSpace: "pre-wrap",
@@ -329,7 +329,13 @@ export const EventDetailDrawer: React.FC<Props> = ({
 
                   <Divider style={{ margin: "10px 0 8px 0" }} />
 
-                  <div style={{ fontSize: 12, lineHeight: 1.8, color: "#595959" }}>
+                  <div
+                    style={{
+                      fontSize: 12,
+                      lineHeight: 1.8,
+                      color: "var(--app-text-secondary)",
+                    }}
+                  >
                     <div>
                       • <Text strong style={{ fontSize: 12 }}>项目：</Text>
                       <Text code style={{ fontSize: 11.5 }}>

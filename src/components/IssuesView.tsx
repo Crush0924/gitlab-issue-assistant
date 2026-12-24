@@ -57,6 +57,7 @@ const FALLBACK_PALETTE = [
 
 interface Props {
   config: AppConfig;
+  isDark?: boolean;
   onGoSettings: () => void;
 }
 
@@ -127,19 +128,30 @@ function resolveLabels(issue: IssueSummaryItem): Array<{ name: string; color: st
   }));
 }
 
-function buildCardGradient(colors: string[]): string {
+function buildCardGradient(colors: string[], isDark: boolean): string {
+  const mid = isDark ? "rgba(27, 30, 36, 0.94)" : "rgba(255, 255, 255, 0.92)";
+  const midSolid = isDark ? "#1b1e24" : "#ffffff";
+  const aStrong = isDark ? 0.22 : 0.17;
+  const aSoft = isDark ? 0.1 : 0.06;
+
   if (colors.length === 0) {
-    return "linear-gradient(125deg, rgba(22, 119, 255, 0.07) 0%, #ffffff 55%, rgba(114, 46, 209, 0.06) 100%)";
+    return isDark
+      ? "linear-gradient(125deg, rgba(22, 119, 255, 0.12) 0%, #1b1e24 55%, rgba(114, 46, 209, 0.1) 100%)"
+      : "linear-gradient(125deg, rgba(22, 119, 255, 0.07) 0%, #ffffff 55%, rgba(114, 46, 209, 0.06) 100%)";
   }
   const first = colors[0];
   const last = colors[colors.length - 1];
   if (colors.length === 1) {
-    return `linear-gradient(125deg, ${hexToRgba(first, 0.16)} 0%, rgba(255, 255, 255, 0.96) 58%, ${hexToRgba(first, 0.06)} 100%)`;
+    return `linear-gradient(125deg, ${hexToRgba(first, aStrong)} 0%, ${midSolid} 58%, ${hexToRgba(first, aSoft)} 100%)`;
   }
-  return `linear-gradient(125deg, ${hexToRgba(first, 0.17)} 0%, rgba(255, 255, 255, 0.92) 50%, ${hexToRgba(last, 0.17)} 100%)`;
+  return `linear-gradient(125deg, ${hexToRgba(first, aStrong)} 0%, ${mid} 50%, ${hexToRgba(last, aStrong)} 100%)`;
 }
 
-export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
+export const IssuesView: React.FC<Props> = ({
+  config,
+  isDark = false,
+  onGoSettings,
+}) => {
   const [subTab, setSubTab] = useState<"assigned" | "todos" | "created">("assigned");
   const [selectedProject, setSelectedProject] = useState<string>("ALL");
   const [search, setSearch] = useState<string>("");
@@ -267,7 +279,10 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
         const isOpen = issue.state.toLowerCase() === "opened";
         const isMention = issue.badge.includes("@我");
         const resolvedLabels = resolveLabels(issue);
-        const gradientBg = buildCardGradient(resolvedLabels.map((l) => l.color));
+        const gradientBg = buildCardGradient(
+          resolvedLabels.map((l) => l.color),
+          isDark
+        );
 
         return (
           <Card
@@ -337,7 +352,7 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
               gap={8}
               style={{
                 paddingTop: 8,
-                borderTop: "1px solid rgba(0, 0, 0, 0.05)",
+                borderTop: "1px solid var(--app-quote-divider)",
               }}
             >
               <Flex wrap="wrap" gap={6} style={{ minWidth: 0 }}>
@@ -391,7 +406,7 @@ export const IssuesView: React.FC<Props> = ({ config, onGoSettings }) => {
           position: "sticky",
           top: -20,
           zIndex: 10,
-          background: "#f5f7fa",
+          background: "var(--app-bg)",
           margin: "-20px -20px 14px -20px",
           padding: "20px 20px 10px 20px",
         }}

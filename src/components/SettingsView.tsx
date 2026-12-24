@@ -67,16 +67,16 @@ interface Props {
 const previewBoxStyle: React.CSSProperties = {
   marginTop: 12,
   padding: "10px 12px",
-  background: "#f6f9ff",
-  border: "1px solid #d6e4ff",
+  background: "var(--app-preview-bg)",
+  border: "1px solid var(--app-preview-border)",
   borderRadius: 8,
   fontSize: 12,
   lineHeight: 1.75,
-  color: "#434343",
+  color: "var(--app-text-secondary)",
 };
 
 const helpIconStyle: React.CSSProperties = {
-  color: "#8c8c8c",
+  color: "var(--app-text-muted)",
   cursor: "pointer",
   fontSize: 15,
 };
@@ -84,7 +84,7 @@ const helpIconStyle: React.CSSProperties = {
 const cardTitleStyle: React.CSSProperties = {
   fontSize: 17,
   fontWeight: 600,
-  color: "#1f1f1f",
+  color: "var(--app-text)",
 };
 
 function parseMobiles(text: string): string[] {
@@ -429,7 +429,9 @@ export const SettingsView: React.FC<Props> = ({
       className="settings-modal"
       title={
         <Space size={10} align="baseline">
-          <span style={{ fontSize: 18, fontWeight: 600, color: "#1f1f1f" }}>
+          <span
+            style={{ fontSize: 18, fontWeight: 600, color: "var(--app-text)" }}
+          >
             系统设置
           </span>
           <Text type="secondary" style={{ fontSize: 13, fontWeight: 400 }}>
@@ -792,9 +794,9 @@ export const SettingsView: React.FC<Props> = ({
               <div
                 style={{
                   padding: 12,
-                  background: "#fafafa",
+                  background: "var(--app-surface-subtle)",
                   borderRadius: 8,
-                  border: "1px solid #f0f0f0",
+                  border: "1px solid var(--app-border)",
                 }}
               >
                 <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
@@ -847,9 +849,9 @@ export const SettingsView: React.FC<Props> = ({
               <div
                 style={{
                   padding: 12,
-                  background: "#fafafa",
+                  background: "var(--app-surface-subtle)",
                   borderRadius: 8,
-                  border: "1px solid #f0f0f0",
+                  border: "1px solid var(--app-border)",
                 }}
               >
                 <Flex justify="space-between" align="center" style={{ marginBottom: 8 }}>
@@ -1406,8 +1408,8 @@ export const SettingsView: React.FC<Props> = ({
                   style={{
                     padding: 16,
                     borderRadius: 10,
-                    background: "#f6f9ff",
-                    border: "1px solid #bae0ff",
+                    background: "var(--app-preview-bg)",
+                    border: "1px solid var(--app-preview-border)",
                   }}
                 >
                   <Flex
