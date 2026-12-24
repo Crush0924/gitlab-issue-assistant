@@ -5,6 +5,7 @@ import {
   Button,
   ConfigProvider,
   Divider,
+  Dropdown,
   Flex,
   Layout,
   Menu,
@@ -20,10 +21,12 @@ import zhCN from "antd/locale/zh_CN";
 import {
   BellOutlined,
   BorderOutlined,
+  CloseCircleOutlined,
   CloseOutlined,
   IssuesCloseOutlined,
   LineOutlined,
   MoonOutlined,
+  ReloadOutlined,
   SettingOutlined,
   SunOutlined,
   SwitcherOutlined,
@@ -37,7 +40,10 @@ import { api } from "./services/api";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { DashboardView } from "./components/DashboardView";
 import { IssuesView } from "./components/IssuesView";
-import { SettingsView } from "./components/SettingsView";
+import {
+  SettingsView,
+  type SettingsSection,
+} from "./components/SettingsView";
 
 const { Header, Sider, Content } = Layout;
 const { Text } = Typography;
@@ -111,6 +117,8 @@ export const App: React.FC = () => {
   });
   const [activeTab, setActiveTab] = useState<string>("dashboard");
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialSection, setSettingsInitialSection] =
+    useState<SettingsSection | undefined>(undefined);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
   const updater = useAppUpdater();
   const [status, setStatus] = useState<RuntimeStatus>(DEFAULT_STATUS);
@@ -197,7 +205,13 @@ export const App: React.FC = () => {
 
   const handleHeaderMouseDown = (e: React.MouseEvent<HTMLElement>) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("button, a, input, [role='button']")) {
+    const target = e.target as HTMLElement;
+    if (!e.currentTarget.contains(target)) return;
+    if (
+      target.closest(
+        "button, a, input, [role='button'], [role='menuitem'], [role='menu'], .ant-dropdown"
+      )
+    ) {
       return;
     }
 
@@ -559,35 +573,74 @@ export const App: React.FC = () => {
             </div>
 
             <Space size={8} style={{ flexShrink: 0 }}>
-              {updater.availableUpdate && (
-                <Tooltip
-                  title={
-                    updater.phase === "ready"
-                      ? `v${updater.availableUpdate.version} 已下载完成，点击立即安装并重启`
-                      : updater.phase === "downloading"
-                      ? `正在下载 v${updater.availableUpdate.version} (${updater.downloadPercent}%)`
-                      : `发现新版本 v${updater.availableUpdate.version}，点击立即更新`
-                  }
-                >
-                  <Button
-                    type="primary"
-                    className="header-update-btn"
-                    loading={
-                      updater.phase === "downloading" ||
-                      updater.phase === "installing"
-                    }
-                    onClick={() => void updater.triggerPrimaryAction()}
+              {updater.availableUpdate &&
+                (updater.phase === "downloading" ? (
+                  <Dropdown
+                    trigger={["click"]}
+                    placement="bottomRight"
+                    menu={{
+                      items: [
+                        {
+                          key: "retry",
+                          icon: <ReloadOutlined />,
+                          label: "重新下载（刷新网络连接）",
+                        },
+                        {
+                          key: "cancel",
+                          icon: <CloseCircleOutlined />,
+                          danger: true,
+                          label: "取消下载",
+                        },
+                        { type: "divider" },
+                        {
+                          key: "details",
+                          icon: <SettingOutlined />,
+                          label: "查看下载详情",
+                        },
+                      ],
+                      onClick: ({ key }) => {
+                        if (key === "retry") {
+                          void updater.retryDownload();
+                        } else if (key === "cancel") {
+                          updater.cancelDownload();
+                        } else if (key === "details") {
+                          setSettingsInitialSection("about");
+                          setSettingsOpen(true);
+                        }
+                      },
+                    }}
                   >
-                    {updater.phase === "downloading"
-                      ? `Update ${updater.downloadPercent}%`
-                      : updater.phase === "ready"
-                      ? "Install"
-                      : updater.phase === "installing"
-                      ? "Installing..."
-                      : "Update"}
-                  </Button>
-                </Tooltip>
-              )}
+                    <Button
+                      type="primary"
+                      className="header-update-btn"
+                      icon={<SyncOutlined spin />}
+                      onMouseDown={(e) => e.stopPropagation()}
+                    >
+                      {`Update ${updater.downloadPercent}%`}
+                    </Button>
+                  </Dropdown>
+                ) : (
+                  <Tooltip
+                    title={
+                      updater.phase === "ready"
+                        ? `v${updater.availableUpdate.version} 已下载完成，点击立即安装并重启`
+                        : `发现新版本 v${updater.availableUpdate.version}，点击立即更新`
+                    }
+                  >
+                    <Button
+                      type="primary"
+                      className="header-update-btn"
+                      loading={updater.phase === "installing"}
+                      onClick={() => void updater.triggerPrimaryAction()}
+                    >
+                      {updater.phase === "ready"
+                        ? "Install"
+                        : updater.phase === "installing"
+                        ? "Installing..."
+                        : "Update"}
+                    </Button>
+                  </Tooltip>
+                ))}
 
               <Tooltip title={isDark ? "切换为浅色主题" : "切换为深色主题"}>
                 <Button
@@ -660,10 +713,14 @@ export const App: React.FC = () => {
 
         <SettingsView
           open={settingsOpen}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            setSettingsInitialSection(undefined);
+          }}
           config={config}
           onSave={handleSaveConfig}
           updater={updater}
+          initialSection={settingsInitialSection}
         />
       </Layout>
     </ConfigProvider>

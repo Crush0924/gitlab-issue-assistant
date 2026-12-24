@@ -26,6 +26,7 @@ import {
   ApiOutlined,
   BellOutlined,
   CheckCircleOutlined,
+  CloseCircleOutlined,
   CloudDownloadOutlined,
   DesktopOutlined,
   ExportOutlined,
@@ -54,7 +55,12 @@ const WEEKDAYS = [
   { label: "周日", value: 7 },
 ];
 
-type SettingsSection = "connection" | "rules" | "schedule" | "desktop" | "about";
+export type SettingsSection =
+  | "connection"
+  | "rules"
+  | "schedule"
+  | "desktop"
+  | "about";
 
 interface Props {
   open: boolean;
@@ -62,6 +68,7 @@ interface Props {
   config: AppConfig;
   onSave: (next: AppConfig) => Promise<void>;
   updater: AppUpdaterController;
+  initialSection?: SettingsSection;
 }
 
 const previewBoxStyle: React.CSSProperties = {
@@ -155,8 +162,11 @@ export const SettingsView: React.FC<Props> = ({
   config,
   onSave,
   updater,
+  initialSection,
 }) => {
-  const [section, setSection] = useState<SettingsSection>("connection");
+  const [section, setSection] = useState<SettingsSection>(
+    initialSection ?? "connection"
+  );
   const [draft, setDraft] = useState<AppConfig>(config);
   const [atMobilesText, setAtMobilesText] = useState(
     config.dingtalk.atMobiles.join(", ")
@@ -178,15 +188,26 @@ export const SettingsView: React.FC<Props> = ({
     downloadPercent,
     downloadedBytes,
     totalBytes,
+    speedBytesPerSec,
+    isStalled,
   } = updater;
+
+  const formatSpeed = (bps: number) => {
+    if (bps <= 0) return "";
+    if (bps >= 1024 * 1024) return ` · ${(bps / 1024 / 1024).toFixed(2)} MB/s`;
+    return ` · ${Math.max(1, Math.round(bps / 1024))} KB/s`;
+  };
 
   useEffect(() => {
     if (open) {
       setDraft(config);
       setAtMobilesText(config.dingtalk.atMobiles.join(", "));
       setGitlabTestMsg(null);
+      if (initialSection) {
+        setSection(initialSection);
+      }
     }
-  }, [config, open]);
+  }, [config, initialSection, open]);
 
   const effectiveDraft = useMemo<AppConfig>(
     () => ({
@@ -1437,7 +1458,7 @@ export const SettingsView: React.FC<Props> = ({
                           style={{
                             marginTop: 8,
                             fontSize: 13,
-                            color: "#434343",
+                            color: "var(--app-text-secondary)",
                             whiteSpace: "pre-wrap",
                           }}
                         >
@@ -1455,6 +1476,23 @@ export const SettingsView: React.FC<Props> = ({
                         >
                           立即下载更新
                         </Button>
+                      )}
+                      {updateState === "downloading" && (
+                        <Space size={8}>
+                          <Button
+                            icon={<ReloadOutlined />}
+                            onClick={() => void updater.retryDownload()}
+                          >
+                            重新下载
+                          </Button>
+                          <Button
+                            danger
+                            icon={<CloseCircleOutlined />}
+                            onClick={() => updater.cancelDownload()}
+                          >
+                            取消下载
+                          </Button>
+                        </Space>
                       )}
                       {updateState === "ready" && (
                         <Button
@@ -1479,13 +1517,25 @@ export const SettingsView: React.FC<Props> = ({
                         percent={downloadPercent}
                         status={updateState === "ready" ? "success" : "active"}
                       />
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        {updateState === "ready"
-                          ? "安装包已下载完成并通过签名校验，点击「立即安装并重启」即可自动升级。"
-                          : totalBytes > 0
-                          ? `正在下载更新包：${(downloadedBytes / 1024 / 1024).toFixed(2)} MB / ${(totalBytes / 1024 / 1024).toFixed(2)} MB`
-                          : "正在连接下载更新包..."}
-                      </Text>
+                      <Flex
+                        justify="space-between"
+                        align="center"
+                        wrap="wrap"
+                        gap={8}
+                      >
+                        <Text type="secondary" style={{ fontSize: 12 }}>
+                          {updateState === "ready"
+                            ? "安装包已下载完成并通过签名校验，点击「立即安装并重启」即可自动升级。"
+                            : totalBytes > 0
+                            ? `正在下载更新包：${(downloadedBytes / 1024 / 1024).toFixed(2)} MB / ${(totalBytes / 1024 / 1024).toFixed(2)} MB${formatSpeed(speedBytesPerSec)}`
+                            : "正在连接下载更新包..."}
+                        </Text>
+                        {updateState === "downloading" && isStalled && (
+                          <Text type="warning" style={{ fontSize: 12 }}>
+                            连接较慢或已卡住？开启代理后可点「重新下载」刷新连接
+                          </Text>
+                        )}
+                      </Flex>
                     </div>
                   )}
                 </div>
