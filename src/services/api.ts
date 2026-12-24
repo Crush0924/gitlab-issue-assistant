@@ -36,7 +36,14 @@ export const api = {
     invoke<void>("send_dingtalk_test", { config }),
   sendSystemNotificationTest: () =>
     invoke<void>("send_system_notification_test"),
-  fetchMyIssues: () => invoke<MyIssuesBundle>("fetch_my_issues"),
+  fetchMyIssues: (options?: {
+    includeClosed?: boolean;
+    createdAfter?: string | null;
+  }) =>
+    invoke<MyIssuesBundle>("fetch_my_issues", {
+      includeClosed: options?.includeClosed ?? false,
+      createdAfter: options?.createdAfter ?? null,
+    }),
   openExternalUrl: async (url: string) => {
     try {
       await openUrl(url);
