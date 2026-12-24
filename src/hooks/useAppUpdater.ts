@@ -71,6 +71,10 @@ export function useAppUpdater(): AppUpdaterController {
       .catch(() => {});
     return () => {
       clearStallWatcher();
+      const pending = availableUpdateRef.current;
+      if (pending && phaseRef.current !== "installing") {
+        void pending.close().catch(() => {});
+      }
     };
   }, [clearStallWatcher]);
 
@@ -92,13 +96,20 @@ export function useAppUpdater(): AppUpdaterController {
 
     try {
       const update = await check();
+      const prev = availableUpdateRef.current;
       if (update) {
+        if (prev && prev.rid !== update.rid) {
+          void prev.close().catch(() => {});
+        }
         setAvailableUpdate(update);
         setPhase("available");
         if (manual) {
           message.info(`发现新版本 v${update.version}`);
         }
       } else {
+        if (prev) {
+          void prev.close().catch(() => {});
+        }
         setAvailableUpdate(null);
         setPhase(manual ? "up-to-date" : "idle");
         if (manual) {

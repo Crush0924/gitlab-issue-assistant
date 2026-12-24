@@ -2,7 +2,38 @@ use crate::models::GitLabUserInfo;
 use reqwest::Client;
 use serde::Deserialize;
 use std::error::Error;
+use std::sync::OnceLock;
 use std::time::Duration;
+
+static SECURE_CLIENT: OnceLock<Client> = OnceLock::new();
+static INSECURE_CLIENT: OnceLock<Client> = OnceLock::new();
+
+fn shared_http_client(insecure_tls: bool) -> Result<Client, String> {
+    let build = |insecure: bool| {
+        Client::builder()
+            .timeout(Duration::from_secs(15))
+            .pool_idle_timeout(Duration::from_secs(60))
+            .pool_max_idle_per_host(4)
+            .danger_accept_invalid_certs(insecure)
+            .build()
+    };
+
+    if insecure_tls {
+        if let Some(c) = INSECURE_CLIENT.get() {
+            return Ok(c.clone());
+        }
+        let client = build(true).map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
+        let _ = INSECURE_CLIENT.set(client.clone());
+        Ok(client)
+    } else {
+        if let Some(c) = SECURE_CLIENT.get() {
+            return Ok(c.clone());
+        }
+        let client = build(false).map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
+        let _ = SECURE_CLIENT.set(client.clone());
+        Ok(client)
+    }
+}
 
 fn format_reqwest_error(prefix: &str, err: &reqwest::Error) -> String {
     let mut details = vec![err.to_string()];
@@ -91,9 +122,16 @@ pub struct GitLabIssue {
     pub labels: Vec<GitLabLabel>,
     #[serde(default)]
     pub assignees: Vec<GitLabAuthor>,
+    #[serde(default)]
+    pub closed_by: Option<GitLabAuthor>,
     pub updated_at: String,
     pub web_url: String,
     pub references: Option<GitLabIssueReferences>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitLabResourceEvent {
+    pub user: Option<GitLabAuthor>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -120,11 +158,7 @@ impl GitLabClient {
         if token.trim().is_empty() {
             return Err("GitLab Personal Access Token 不能为空".to_string());
         }
-        let client = Client::builder()
-            .timeout(Duration::from_secs(15))
-            .danger_accept_invalid_certs(insecure_tls)
-            .build()
-            .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
+        let client = shared_http_client(insecure_tls)?;
         Ok(Self {
             base_url: base,
             token: token.trim().to_string(),
@@ -197,8 +231,10 @@ impl GitLabClient {
         project_id: u64,
         issue_iid: u64,
     ) -> Result<Vec<GitLabNote>, String> {
+        // Fetch newest notes first so issues with >50 historical notes never miss recent activity,
+        // then reverse to chronological ascending order.
         let url = format!(
-            "{}/api/v4/projects/{project_id}/issues/{issue_iid}/notes?sort=asc&per_page=50",
+            "{}/api/v4/projects/{project_id}/issues/{issue_iid}/notes?sort=desc&per_page=30",
             self.base_url
         );
         let resp = self
@@ -212,9 +248,58 @@ impl GitLabClient {
         if !resp.status().is_success() {
             return Err(format!("拉取评论返回 HTTP {}", resp.status()));
         }
-        resp.json::<Vec<GitLabNote>>()
+        let mut notes = resp
+            .json::<Vec<GitLabNote>>()
             .await
-            .map_err(|e| format!("解析评论失败: {e}"))
+            .map_err(|e| format!("解析评论失败: {e}"))?;
+        notes.reverse();
+        Ok(notes)
+    }
+
+    pub async fn fetch_latest_label_actor(
+        &self,
+        project_id: u64,
+        issue_iid: u64,
+    ) -> Option<GitLabAuthor> {
+        let url = format!(
+            "{}/api/v4/projects/{project_id}/issues/{issue_iid}/resource_label_events?per_page=50",
+            self.base_url
+        );
+        let resp = self
+            .client
+            .get(&url)
+            .header("PRIVATE-TOKEN", &self.token)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let events = resp.json::<Vec<GitLabResourceEvent>>().await.ok()?;
+        events.into_iter().rev().find_map(|e| e.user)
+    }
+
+    pub async fn fetch_latest_state_actor(
+        &self,
+        project_id: u64,
+        issue_iid: u64,
+    ) -> Option<GitLabAuthor> {
+        let url = format!(
+            "{}/api/v4/projects/{project_id}/issues/{issue_iid}/resource_state_events?per_page=50",
+            self.base_url
+        );
+        let resp = self
+            .client
+            .get(&url)
+            .header("PRIVATE-TOKEN", &self.token)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let events = resp.json::<Vec<GitLabResourceEvent>>().await.ok()?;
+        events.into_iter().rev().find_map(|e| e.user)
     }
 }
 

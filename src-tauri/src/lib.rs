@@ -14,6 +14,7 @@ use models::{
 };
 use std::collections::HashMap;
 use poller::AppRuntime;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
@@ -53,6 +54,9 @@ async fn save_config(
         });
     }
 
+    runtime
+        .minimize_to_tray_on_close
+        .store(config.desktop.minimize_to_tray_on_close, Ordering::Relaxed);
     *runtime.config.write().await = config.clone();
     runtime.wake_notify.notify_one();
     let _ = app.emit("status-updated", runtime.status().await);
@@ -372,10 +376,7 @@ pub fn run() {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 if let Some(runtime) = app.try_state::<Arc<AppRuntime>>() {
-                    let minimize = tauri::async_runtime::block_on(async {
-                        runtime.config.read().await.desktop.minimize_to_tray_on_close
-                    });
-                    if minimize {
+                    if runtime.minimize_to_tray_on_close.load(Ordering::Relaxed) {
                         api.prevent_close();
                         let _ = window.hide();
                     }

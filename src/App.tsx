@@ -71,6 +71,7 @@ const DEFAULT_CONFIG: AppConfig = {
     watchAssigneeChange: true,
     watchComments: true,
     ignoreSelf: true,
+    allowSelfMention: true,
     dedupSameNote: true,
     silentFirstSync: true,
   },
@@ -141,17 +142,40 @@ export const App: React.FC = () => {
   }, [themeMode]);
 
   useEffect(() => {
+    let disposed = false;
     let unlistenEvents: (() => void) | undefined;
     let unlistenStatus: (() => void) | undefined;
     let unlistenResize: (() => void) | undefined;
+    let resizeTimer: number | null = null;
 
     (async () => {
       try {
         const win = getCurrentWindow();
-        setIsMaximized(await win.isMaximized());
-        unlistenResize = await win.onResized(async () => {
-          setIsMaximized(await win.isMaximized());
+        const initialMax = await win.isMaximized();
+        if (!disposed) {
+          setIsMaximized(initialMax);
+        }
+        const unlisten = await win.onResized(() => {
+          if (disposed) return;
+          if (resizeTimer !== null) {
+            window.clearTimeout(resizeTimer);
+          }
+          resizeTimer = window.setTimeout(() => {
+            resizeTimer = null;
+            if (disposed) return;
+            void win
+              .isMaximized()
+              .then((max) => {
+                if (!disposed) setIsMaximized(max);
+              })
+              .catch(() => {});
+          }, 120);
         });
+        if (disposed) {
+          unlisten();
+        } else {
+          unlistenResize = unlisten;
+        }
       } catch {
         // Ignore when running outside Tauri webview
       }
@@ -162,27 +186,47 @@ export const App: React.FC = () => {
           api.getEvents(),
           api.getStatus(),
         ]);
-        setConfig(cfg);
-        setEvents(evs);
-        setStatus(st);
+        if (!disposed) {
+          setConfig(cfg);
+          setEvents(evs);
+          setStatus(st);
+        }
       } catch (err) {
         console.error("Failed to load initial state:", err);
       }
 
       try {
-        unlistenEvents = await listen<NotificationEvent[]>(
+        const uEvents = await listen<NotificationEvent[]>(
           "events-updated",
-          (e) => setEvents(e.payload)
+          (e) => {
+            if (!disposed) setEvents(e.payload);
+          }
         );
-        unlistenStatus = await listen<RuntimeStatus>("status-updated", (e) =>
-          setStatus(e.payload)
-        );
+        if (disposed) {
+          uEvents();
+        } else {
+          unlistenEvents = uEvents;
+        }
+
+        const uStatus = await listen<RuntimeStatus>("status-updated", (e) => {
+          if (!disposed) setStatus(e.payload);
+        });
+        if (disposed) {
+          uStatus();
+        } else {
+          unlistenStatus = uStatus;
+        }
       } catch (err) {
         console.error("Failed to bind Tauri event listeners:", err);
       }
     })();
 
     return () => {
+      disposed = true;
+      if (resizeTimer !== null) {
+        window.clearTimeout(resizeTimer);
+        resizeTimer = null;
+      }
       unlistenEvents?.();
       unlistenStatus?.();
       unlistenResize?.();
