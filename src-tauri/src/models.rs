@@ -39,6 +39,8 @@ pub struct RulesConfig {
     pub my_issues_enabled: bool,
     pub watch_assigned_to_me: bool,
     pub watch_created_by_me: bool,
+    #[serde(default = "default_true")]
+    pub watch_participated: bool,
     pub watch_state_change: bool,
     pub watch_label_change: bool,
     pub watch_assignee_change: bool,
@@ -61,6 +63,7 @@ impl Default for RulesConfig {
             my_issues_enabled: true,
             watch_assigned_to_me: true,
             watch_created_by_me: true,
+            watch_participated: true,
             watch_state_change: true,
             watch_label_change: true,
             watch_assignee_change: true,
@@ -195,6 +198,8 @@ pub struct IssueSnapshot {
     pub assignees: Vec<String>,
     pub updated_at: String,
     pub last_note_id: u64,
+    #[serde(default)]
+    pub user_notes_count: u64,
     pub web_url: String,
 }
 

@@ -120,6 +120,10 @@ function countChangedFields(saved: AppConfig, current: AppConfig): number {
   check(saved.rules.myIssuesEnabled, current.rules.myIssuesEnabled);
   check(saved.rules.watchAssignedToMe, current.rules.watchAssignedToMe);
   check(saved.rules.watchCreatedByMe, current.rules.watchCreatedByMe);
+  check(
+    saved.rules.watchParticipated ?? true,
+    current.rules.watchParticipated ?? true
+  );
   check(saved.rules.watchStateChange, current.rules.watchStateChange);
   check(saved.rules.watchLabelChange, current.rules.watchLabelChange);
   check(saved.rules.watchAssigneeChange, current.rules.watchAssigneeChange);
@@ -952,6 +956,21 @@ export const SettingsView: React.FC<Props> = ({
                       >
                         我创建的
                       </Checkbox>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchParticipated ?? true}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchParticipated: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        我参与过的（曾被 @ 或评论过）
+                      </Checkbox>
                     </Space>
                   </div>
 
@@ -1143,6 +1162,12 @@ export const SettingsView: React.FC<Props> = ({
                       ? "你本人关闭、改标签、改指派或评论均不打扰；但主动 @自己 仍会通知。"
                       : "你本人的所有操作（含 @自己）均静默不通知，仅接收他人的变动提醒。"
                     : "包含你本人在内的所有命中变动都会触发通知。"}
+                </div>
+                <div>
+                  •{" "}
+                  {draft.rules.myIssuesEnabled && (draft.rules.watchParticipated ?? true)
+                    ? "你作为参与者（被 @ 过或评论过）的 Issue 有新评论/楼中楼回复/改动时，除操作者本人外全员都会收到通知。"
+                    : "仅监听指派给你或你创建的 Issue（未开启「我参与过的」）。"}
                 </div>
                 <div>
                   •{" "}

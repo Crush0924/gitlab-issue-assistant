@@ -28,6 +28,8 @@ pub struct AppRuntime {
     pub last_sync_at: RwLock<Option<String>>,
     pub last_error: RwLock<Option<String>>,
     pub connected_user: RwLock<Option<GitLabUserInfo>>,
+    pub participated_refs: RwLock<Vec<(u64, u64)>>,
+    pub participated_refs_synced_at: RwLock<Option<DateTime<Utc>>>,
     pub wake_notify: Notify,
     pub poll_lock: Mutex<()>,
 }
@@ -59,6 +61,8 @@ impl AppRuntime {
             last_sync_at: RwLock::new(None),
             last_error: RwLock::new(None),
             connected_user: RwLock::new(user),
+            participated_refs: RwLock::new(Vec::new()),
+            participated_refs_synced_at: RwLock::new(None),
             wake_notify: Notify::new(),
             poll_lock: Mutex::new(()),
         }
@@ -344,6 +348,71 @@ pub async fn run_single_poll(
                 }
             }
         }
+        if cfg.rules.watch_participated {
+            // Refresh participated issue list every 5 minutes (or immediately on first run / new Todo)
+            let need_refresh = {
+                let last_opt = *runtime.participated_refs_synced_at.read().await;
+                match last_opt {
+                    None => true,
+                    Some(ts) => {
+                        !new_events.is_empty()
+                            || Utc::now() - ts > chrono::Duration::minutes(5)
+                    }
+                }
+            };
+            if need_refresh {
+                let refs = client.fetch_participated_issue_refs().await;
+                *runtime.participated_refs.write().await = refs;
+                *runtime.participated_refs_synced_at.write().await = Some(Utc::now());
+            }
+
+            let existing_keys: HashSet<(u64, u64)> = combined
+                .values()
+                .map(|i| (i.project_id, i.iid))
+                .collect();
+            let now_utc = Utc::now();
+            let refs_to_fetch: Vec<(u64, u64)> = runtime
+                .participated_refs
+                .read()
+                .await
+                .iter()
+                .copied()
+                .filter(|(pid, iid)| {
+                    if existing_keys.contains(&(*pid, *iid)) {
+                        return false;
+                    }
+                    // Skip issues that have been closed for more than 7 days to avoid wasting requests
+                    let stale_closed = state.issue_snapshots.values().any(|s| {
+                        s.project_id == *pid
+                            && s.iid == *iid
+                            && s.state == "closed"
+                            && parse_utc(&s.updated_at)
+                                .map(|dt| now_utc - dt > chrono::Duration::days(7))
+                                .unwrap_or(false)
+                    });
+                    !stale_closed
+                })
+                .take(25)
+                .collect();
+
+            if !refs_to_fetch.is_empty() {
+                let mut join_set = tokio::task::JoinSet::new();
+                for (pid, iid) in refs_to_fetch {
+                    let base = cfg.gitlab.base_url.clone();
+                    let tok = cfg.gitlab.token.clone();
+                    let insecure = cfg.gitlab.insecure_tls;
+                    join_set.spawn(async move {
+                        let c = GitLabClient::new(&base, &tok, insecure).ok()?;
+                        c.fetch_single_issue(pid, iid).await
+                    });
+                }
+                while let Some(res) = join_set.join_next().await {
+                    if let Ok(Some(issue)) = res {
+                        combined.entry(issue.id).or_insert(issue);
+                    }
+                }
+            }
+        }
 
         for issue in combined.into_values() {
             let project_path = extract_project_path(&issue);
@@ -361,11 +430,13 @@ pub async fn run_single_poll(
             if let Some(prev) = state.issue_snapshots.get(&issue.id).cloned() {
                 let mut latest_note_id = prev.last_note_id;
 
+                let notes_count_increased =
+                    prev.user_notes_count > 0 && issue.user_notes_count > prev.user_notes_count;
                 let issue_advanced = is_issue_update_newer(
                     &prev.updated_at,
                     &issue.updated_at,
                     baseline_dt,
-                );
+                ) || notes_count_increased;
 
                 if !is_baseline_run && issue_advanced {
                     // Fetch recent notes once so we can resolve exact actors from system notes AND capture new human comments
@@ -740,7 +811,10 @@ pub async fn run_single_poll(
                     }
                 }
 
-                if prev.updated_at != issue.updated_at || latest_note_id != prev.last_note_id {
+                if prev.updated_at != issue.updated_at
+                    || latest_note_id != prev.last_note_id
+                    || prev.user_notes_count != issue.user_notes_count
+                {
                     state.issue_snapshots.insert(
                         issue.id,
                         IssueSnapshot {
@@ -754,6 +828,7 @@ pub async fn run_single_poll(
                             assignees: assignee_names,
                             updated_at: issue.updated_at,
                             last_note_id: latest_note_id,
+                            user_notes_count: issue.user_notes_count,
                             web_url: issue.web_url,
                         },
                     );
@@ -780,6 +855,7 @@ pub async fn run_single_poll(
                         assignees: assignee_names,
                         updated_at: issue.updated_at,
                         last_note_id: latest_note_id,
+                        user_notes_count: issue.user_notes_count,
                         web_url: issue.web_url,
                     },
                 );

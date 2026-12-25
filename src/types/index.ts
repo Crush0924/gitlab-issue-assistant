@@ -14,6 +14,7 @@ export interface RulesConfig {
   myIssuesEnabled: boolean;
   watchAssignedToMe: boolean;
   watchCreatedByMe: boolean;
+  watchParticipated: boolean;
   watchStateChange: boolean;
   watchLabelChange: boolean;
   watchAssigneeChange: boolean;
