@@ -361,7 +361,13 @@ pub async fn run_single_poll(
             if let Some(prev) = state.issue_snapshots.get(&issue.id).cloned() {
                 let mut latest_note_id = prev.last_note_id;
 
-                if !is_baseline_run && prev.updated_at != issue.updated_at {
+                let issue_advanced = is_issue_update_newer(
+                    &prev.updated_at,
+                    &issue.updated_at,
+                    baseline_dt,
+                );
+
+                if !is_baseline_run && issue_advanced {
                     // Fetch recent notes once so we can resolve exact actors from system notes AND capture new human comments
                     let fetched_notes = client
                         .fetch_issue_notes(issue.project_id, issue.iid)
@@ -583,6 +589,15 @@ pub async fn run_single_poll(
                     // 4. New human comments
                     if cfg.rules.watch_comments {
                         for note in new_human_notes {
+                            if !should_notify_comment(
+                                note.id,
+                                &note.created_at,
+                                prev.last_note_id,
+                                &prev.updated_at,
+                                baseline_dt,
+                            ) {
+                                continue;
+                            }
                             let is_self_comment = !my_username.is_empty()
                                 && note.author.username.eq_ignore_ascii_case(&my_username);
                             let mentions_me = !my_username.is_empty()
@@ -841,6 +856,70 @@ pub fn send_os_notification(app: &AppHandle, title: &str, body: &str) -> Result<
         .map_err(|e| format!("系统通知发送失败: {e}"))
 }
 
+fn parse_utc(ts: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(ts.trim())
+        .ok()
+        .map(|dt| dt.with_timezone(&Utc))
+}
+
+/// Returns true only when `curr_updated_at` is strictly newer than `prev_updated_at`
+/// AND is not older than `baseline_dt` (blocks pre-baseline historical issues and
+/// timezone-format-only string differences).
+fn is_issue_update_newer(
+    prev_updated_at: &str,
+    curr_updated_at: &str,
+    baseline_dt: Option<DateTime<Utc>>,
+) -> bool {
+    if prev_updated_at == curr_updated_at {
+        return false;
+    }
+    match (parse_utc(prev_updated_at), parse_utc(curr_updated_at)) {
+        (Some(prev_dt), Some(curr_dt)) => {
+            if curr_dt <= prev_dt {
+                return false;
+            }
+            if let Some(base) = baseline_dt {
+                if curr_dt < base - chrono::Duration::seconds(10) {
+                    return false;
+                }
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Guards Channel 2 comments against ghost replays of historical comments (e.g., when
+/// `prev_last_note_id` was 0 due to a transient fetch error or stuck behind an old `sort=asc`
+/// 50-note window on long-running issues).
+fn should_notify_comment(
+    note_id: u64,
+    note_created_at: &str,
+    prev_last_note_id: u64,
+    prev_issue_updated_at: &str,
+    baseline_dt: Option<DateTime<Utc>>,
+) -> bool {
+    if note_id <= prev_last_note_id {
+        return false;
+    }
+    if let Some(note_dt) = parse_utc(note_created_at) {
+        // Never notify comments created before the app's baseline timestamp
+        if let Some(base) = baseline_dt {
+            if note_dt < base - chrono::Duration::seconds(10) {
+                return false;
+            }
+        }
+        // Never replay historical comments that already existed before the issue's previous snapshot
+        // (allow 60s grace window for clock/processing skew)
+        if let Some(prev_dt) = parse_utc(prev_issue_updated_at) {
+            if note_dt < prev_dt - chrono::Duration::seconds(60) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 fn should_skip_self_action(
     ignore_self: bool,
     allow_self_mention: bool,
@@ -946,5 +1025,55 @@ mod tests {
 
         // Unknown actor (empty) -> do not accidentally swallow
         assert!(!should_skip_self_action(true, true, "state", "", "chenxiaolong"));
+    }
+
+    #[test]
+    fn blocks_historical_comment_ghost_replay_but_allows_new_comments() {
+        let baseline = parse_utc("2026-12-23T10:00:00Z");
+        let prev_updated = "2026-12-24T12:00:00+08:00"; // 04:00Z
+
+        // Half-month-old comment replayed because prev_last_note_id was 0 or behind old 50-note window -> BLOCKED
+        assert!(!should_notify_comment(
+            8500,
+            "2026-12-10T09:00:00+08:00",
+            0,
+            prev_updated,
+            baseline,
+        ));
+        assert!(!should_notify_comment(
+            8500,
+            "2026-12-24T10:00:00+08:00",
+            5000,
+            prev_updated,
+            baseline,
+        ));
+
+        // Real new comment written after prev_updated and after baseline -> ALLOWED
+        assert!(should_notify_comment(
+            9999,
+            "2026-12-25T15:00:00+08:00",
+            5000,
+            prev_updated,
+            baseline,
+        ));
+
+        // Same instant with different timezone formatting -> NOT newer
+        assert!(!is_issue_update_newer(
+            "2026-12-24T12:00:00+08:00",
+            "2026-12-24T04:00:00Z",
+            baseline,
+        ));
+        // Pre-baseline historical issue -> NOT newer
+        assert!(!is_issue_update_newer(
+            "2026-12-01T10:00:00Z",
+            "2026-12-10T10:00:00Z",
+            baseline,
+        ));
+        // Real newer update after baseline -> NEWER
+        assert!(is_issue_update_newer(
+            "2026-12-24T12:00:00+08:00",
+            "2026-12-25T15:00:00+08:00",
+            baseline,
+        ));
     }
 }
