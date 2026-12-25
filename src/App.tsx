@@ -66,6 +66,7 @@ const DEFAULT_CONFIG: AppConfig = {
     myIssuesEnabled: true,
     watchAssignedToMe: true,
     watchCreatedByMe: true,
+    watchParticipated: true,
     watchStateChange: true,
     watchLabelChange: true,
     watchAssigneeChange: true,

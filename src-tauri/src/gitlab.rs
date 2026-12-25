@@ -53,6 +53,8 @@ pub struct GitLabAuthor {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct GitLabProjectRef {
+    #[serde(default)]
+    pub id: Option<u64>,
     pub path_with_namespace: Option<String>,
     pub name_with_namespace: Option<String>,
     pub name: Option<String>,
@@ -124,9 +126,27 @@ pub struct GitLabIssue {
     pub assignees: Vec<GitLabAuthor>,
     #[serde(default)]
     pub closed_by: Option<GitLabAuthor>,
+    #[serde(default)]
+    pub user_notes_count: u64,
     pub updated_at: String,
     pub web_url: String,
     pub references: Option<GitLabIssueReferences>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitLabEventNote {
+    #[serde(default)]
+    pub noteable_type: Option<String>,
+    #[serde(default)]
+    pub noteable_iid: Option<u64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitLabUserEvent {
+    #[serde(default)]
+    pub project_id: Option<u64>,
+    #[serde(default)]
+    pub note: Option<GitLabEventNote>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -383,6 +403,106 @@ impl GitLabClient {
         }
         let events = resp.json::<Vec<GitLabResourceEvent>>().await.ok()?;
         events.into_iter().rev().find_map(|e| e.user)
+    }
+
+    /// Discover recent `(project_id, issue_iid)` pairs where the current user participated
+    /// (via any historical Todo — pending or done — or via their own comment events).
+    pub async fn fetch_participated_issue_refs(&self) -> Vec<(u64, u64)> {
+        let todos_url = format!(
+            "{}/api/v4/todos?type=Issue&per_page=100",
+            self.base_url
+        );
+        let events_url = format!(
+            "{}/api/v4/events?action=commented&per_page=50",
+            self.base_url
+        );
+
+        let todos_fut = async {
+            let resp = self
+                .client
+                .get(&todos_url)
+                .header("PRIVATE-TOKEN", &self.token)
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Vec<GitLabTodo>>().await.ok()
+        };
+
+        let events_fut = async {
+            let resp = self
+                .client
+                .get(&events_url)
+                .header("PRIVATE-TOKEN", &self.token)
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Vec<GitLabUserEvent>>().await.ok()
+        };
+
+        let (todos_opt, events_opt) = tokio::join!(todos_fut, events_fut);
+        let mut refs: Vec<(u64, u64)> = Vec::new();
+        let mut seen = std::collections::HashSet::new();
+
+        if let Some(todos) = todos_opt {
+            for todo in todos {
+                if todo.target_type != "Issue" {
+                    continue;
+                }
+                if let (Some(pid), Some(target)) = (
+                    todo.project.as_ref().and_then(|p| p.id),
+                    todo.target.as_ref(),
+                ) {
+                    if target.iid > 0 && seen.insert((pid, target.iid)) {
+                        refs.push((pid, target.iid));
+                    }
+                }
+            }
+        }
+
+        if let Some(events) = events_opt {
+            for ev in events {
+                if let (Some(pid), Some(note)) = (ev.project_id, ev.note) {
+                    if note.noteable_type.as_deref() == Some("Issue") {
+                        if let Some(iid) = note.noteable_iid {
+                            if iid > 0 && seen.insert((pid, iid)) {
+                                refs.push((pid, iid));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        refs.truncate(40);
+        refs
+    }
+
+    pub async fn fetch_single_issue(
+        &self,
+        project_id: u64,
+        issue_iid: u64,
+    ) -> Option<GitLabIssue> {
+        let url = format!(
+            "{}/api/v4/projects/{project_id}/issues/{issue_iid}?with_labels_details=true",
+            self.base_url
+        );
+        let resp = self
+            .client
+            .get(&url)
+            .header("PRIVATE-TOKEN", &self.token)
+            .send()
+            .await
+            .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        resp.json::<GitLabIssue>().await.ok()
     }
 }
 
