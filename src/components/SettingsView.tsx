@@ -124,6 +124,10 @@ function countChangedFields(saved: AppConfig, current: AppConfig): number {
   check(saved.rules.watchLabelChange, current.rules.watchLabelChange);
   check(saved.rules.watchAssigneeChange, current.rules.watchAssigneeChange);
   check(saved.rules.watchComments, current.rules.watchComments);
+  check(
+    saved.rules.watchContentChange ?? true,
+    current.rules.watchContentChange ?? true
+  );
   check(saved.rules.ignoreSelf, current.rules.ignoreSelf);
   check(
     saved.rules.allowSelfMention ?? true,
@@ -1018,6 +1022,21 @@ export const SettingsView: React.FC<Props> = ({
                         }
                       >
                         新增评论（过滤系统日志）
+                      </Checkbox>
+                      <Checkbox
+                        disabled={!draft.rules.myIssuesEnabled}
+                        checked={draft.rules.watchContentChange ?? true}
+                        onChange={(e) =>
+                          setDraft({
+                            ...draft,
+                            rules: {
+                              ...draft.rules,
+                              watchContentChange: e.target.checked,
+                            },
+                          })
+                        }
+                      >
+                        标题 / 描述编辑
                       </Checkbox>
                     </Space>
                     {draft.rules.myIssuesEnabled &&

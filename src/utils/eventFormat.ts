@@ -41,6 +41,8 @@ export function formatActionHeadline(event: NotificationEvent): string {
       return real ? `${name} 变更了 Issue 标签` : "Issue 标签已变更";
     case "assignee":
       return real ? `${name} 变更了 Issue 指派人` : "Issue 指派人已变更";
+    case "edit":
+      return real ? `${name} 编辑了 Issue 内容` : "Issue 内容已编辑";
     default:
       return real ? `${name} 更新了 Issue` : "Issue 有新动态";
   }
@@ -103,6 +105,13 @@ export function getEventVisualMeta(eventType: string): EventVisualMeta {
         bgColor: "#f9f0ff",
         iconColor: "#722ed1",
         emoji: "👤",
+      };
+    case "edit":
+      return {
+        tagColor: "orange",
+        bgColor: "#fff7e6",
+        iconColor: "#d46b08",
+        emoji: "✏️",
       };
     default:
       return {

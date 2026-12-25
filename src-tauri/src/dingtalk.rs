@@ -143,6 +143,13 @@ pub(crate) fn build_action_headline(event: &NotificationEvent) -> String {
                 "👤 Issue 指派人已变更".to_string()
             }
         }
+        "edit" => {
+            if has_person {
+                format!("✏️ {actor} 编辑了 Issue 内容")
+            } else {
+                "✏️ Issue 内容已编辑".to_string()
+            }
+        }
         _ => {
             if has_person {
                 format!("📣 {actor} 更新了 Issue")

@@ -70,6 +70,7 @@ const DEFAULT_CONFIG: AppConfig = {
     watchLabelChange: true,
     watchAssigneeChange: true,
     watchComments: true,
+    watchContentChange: true,
     ignoreSelf: true,
     allowSelfMention: true,
     dedupSameNote: true,

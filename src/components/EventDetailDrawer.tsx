@@ -17,6 +17,7 @@ import {
   BellOutlined,
   CommentOutlined,
   CopyOutlined,
+  EditOutlined,
   ExportOutlined,
   PushpinOutlined,
   ReloadOutlined,
@@ -59,6 +60,8 @@ export function renderEventIcon(eventType: string): React.ReactNode {
       return <TagOutlined />;
     case "assignee":
       return <UserSwitchOutlined />;
+    case "edit":
+      return <EditOutlined />;
     default:
       return <BellOutlined />;
   }
