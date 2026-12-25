@@ -180,3 +180,48 @@ jobs:
           releaseDraft: false
           prerelease: false
           args: ${{ matrix.args }}
+
+  cleanup-old-releases:
+    needs: [prepare-release, publish-tauri]
+    if: always() && needs.publish-tauri.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Keep only the latest 10 GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          KEEP_COUNT: "10"
+        run: |
+          node -e '
+            const { execFileSync } = require("child_process");
+            const repo = process.env.REPO;
+            const keep = Number(process.env.KEEP_COUNT || 10);
+
+            const raw = execFileSync(
+              "gh",
+              ["api", "--paginate", `/repos/${repo}/releases?per_page=100`],
+              { encoding: "utf8" }
+            );
+            // --paginate may emit concatenated JSON arrays; normalize into one list
+            const releases = JSON.parse("[" + raw.replace(/\]\s*\[/g, ",") + "]").flat();
+            releases.sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+
+            const toDelete = releases.slice(keep);
+            console.log(`Total releases: ${releases.length}, keeping latest ${keep}, deleting ${toDelete.length}`);
+
+            for (const rel of toDelete) {
+              console.log(`Deleting release #${rel.id} (${rel.tag_name})...`);
+              execFileSync("gh", ["api", "-X", "DELETE", `/repos/${repo}/releases/${rel.id}`], { stdio: "inherit" });
+              if (rel.tag_name) {
+                try {
+                  execFileSync(
+                    "gh",
+                    ["api", "-X", "DELETE", `/repos/${repo}/git/refs/tags/${encodeURIComponent(rel.tag_name)}`],
+                    { stdio: "inherit" }
+                  );
+                } catch (e) {
+                  console.log(`Tag ${rel.tag_name} already removed or skipped.`);
+                }
+              }
+            }
+          '
