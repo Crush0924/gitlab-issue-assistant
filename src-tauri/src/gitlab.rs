@@ -141,6 +141,8 @@ pub struct GitLabNote {
     pub author: GitLabAuthor,
     #[serde(default)]
     pub system: bool,
+    #[serde(default)]
+    pub created_at: String,
 }
 
 pub struct GitLabClient {
