@@ -1,6 +1,6 @@
 [package]
 name = "gitlab-issue-assistant"
-version = "0.1.10"
+version = "0.1.11"
 description = "GitLab Issue 监听与钉钉通知桌面助手"
 authors = ["assistant"]
 edition = "2021"
