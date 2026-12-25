@@ -242,6 +242,7 @@ export const DashboardView: React.FC<Props> = ({
               { label: "指派给我", value: "assign" },
               { label: "状态变更", value: "state" },
               { label: "新评论", value: "comment" },
+              { label: "内容编辑", value: "edit" },
               { label: "标签变更", value: "label" },
             ]}
           />

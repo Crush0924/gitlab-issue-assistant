@@ -43,6 +43,8 @@ pub struct RulesConfig {
     pub watch_label_change: bool,
     pub watch_assignee_change: bool,
     pub watch_comments: bool,
+    #[serde(default = "default_true")]
+    pub watch_content_change: bool,
     pub ignore_self: bool,
     #[serde(default = "default_true")]
     pub allow_self_mention: bool,
@@ -63,6 +65,7 @@ impl Default for RulesConfig {
             watch_label_change: true,
             watch_assignee_change: true,
             watch_comments: true,
+            watch_content_change: true,
             ignore_self: true,
             allow_self_mention: true,
             dedup_same_note: true,

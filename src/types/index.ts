@@ -18,6 +18,7 @@ export interface RulesConfig {
   watchLabelChange: boolean;
   watchAssigneeChange: boolean;
   watchComments: boolean;
+  watchContentChange: boolean;
   ignoreSelf: boolean;
   allowSelfMention: boolean;
   dedupSameNote: boolean;

@@ -642,6 +642,102 @@ pub async fn run_single_poll(
                             new_events.push(ev);
                         }
                     }
+                    // 5. Title / description edits ("changed the description" / "changed title")
+                    if cfg.rules.watch_content_change {
+                        let edit_notes: Vec<_> = new_system_notes
+                            .iter()
+                            .filter(|n| {
+                                should_notify_comment(
+                                    n.id,
+                                    &n.created_at,
+                                    prev.last_note_id,
+                                    &prev.updated_at,
+                                    baseline_dt,
+                                ) && {
+                                    let b = n.body.to_lowercase();
+                                    b.contains("changed the description")
+                                        || b.contains("changed title")
+                                }
+                            })
+                            .collect();
+
+                        let title_changed = prev.title != issue.title
+                            || edit_notes
+                                .iter()
+                                .any(|n| n.body.to_lowercase().contains("changed title"));
+                        let desc_changed = edit_notes
+                            .iter()
+                            .any(|n| n.body.to_lowercase().contains("changed the description"));
+
+                        if title_changed || desc_changed {
+                            // Use the latest edit note's author when available (coalesce rapid saves in one poll)
+                            let edit_actor = edit_notes.last().map(|n| n.author.clone());
+                            let actor_username = edit_actor
+                                .as_ref()
+                                .map(|a| a.username.as_str())
+                                .unwrap_or("");
+                            if !should_skip_self_action(
+                                cfg.rules.ignore_self,
+                                cfg.rules.allow_self_mention,
+                                "edit",
+                                actor_username,
+                                &my_username,
+                            ) {
+                                let actor_display = edit_actor
+                                    .as_ref()
+                                    .map(|a| format!("{} (@{})", a.name, a.username))
+                                    .unwrap_or_else(|| "GitLab Issue".to_string());
+
+                                let summary = match (title_changed, desc_changed) {
+                                    (true, true) => format!(
+                                        "修改了 Issue 标题与描述（原标题：{}）",
+                                        truncate_text(&prev.title, 80)
+                                    ),
+                                    (true, false) => format!(
+                                        "修改了 Issue 标题：{} → {}",
+                                        truncate_text(&prev.title, 80),
+                                        truncate_text(&issue.title, 80)
+                                    ),
+                                    (false, true) => {
+                                        let desc_count = edit_notes
+                                            .iter()
+                                            .filter(|n| {
+                                                n.body
+                                                    .to_lowercase()
+                                                    .contains("changed the description")
+                                            })
+                                            .count();
+                                        if desc_count > 1 {
+                                            format!("连续编辑了 Issue 描述（{desc_count} 次），请前往查看最新内容")
+                                        } else {
+                                            "编辑了 Issue 描述，请前往查看最新内容".to_string()
+                                        }
+                                    }
+                                    (false, false) => unreachable!(),
+                                };
+
+                                let mut ev = NotificationEvent {
+                                    id: Uuid::new_v4().to_string(),
+                                    event_type: "edit".to_string(),
+                                    type_label: "内容编辑".to_string(),
+                                    channel: "我的 Issue".to_string(),
+                                    project: project_path.clone(),
+                                    iid: issue.iid,
+                                    title: issue.title.clone(),
+                                    actor: actor_display,
+                                    summary,
+                                    url: issue.web_url.clone(),
+                                    created_at: Utc::now().to_rfc3339(),
+                                    ding_status: "disabled".to_string(),
+                                    error_msg: None,
+                                    markdown_preview: String::new(),
+                                };
+                                let (_, md) = dingtalk::build_event_markdown(&ev, &cfg.dingtalk);
+                                ev.markdown_preview = md;
+                                new_events.push(ev);
+                            }
+                        }
+                    }
                 }
 
                 if prev.updated_at != issue.updated_at || latest_note_id != prev.last_note_id {
