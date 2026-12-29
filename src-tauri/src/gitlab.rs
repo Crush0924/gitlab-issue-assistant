@@ -405,31 +405,23 @@ impl GitLabClient {
         events.into_iter().rev().find_map(|e| e.user)
     }
 
-    /// Discover recent `(project_id, issue_iid)` pairs where the current user participated
-    /// (via any historical Todo — pending or done — or via their own comment events).
+    /// Discover recent `(project_id, issue_iid)` pairs where the current user participated:
+    /// 1) `events?action=commented` (highest priority: issues the user recently commented on)
+    /// 2) `todos?type=Issue&state=done` (issues where user was @mentioned/assigned and already viewed in GitLab)
+    /// 3) `todos?type=Issue&state=pending` (unread mentions/assignments; note GitLab defaults to `pending` if omitted)
     pub async fn fetch_participated_issue_refs(&self) -> Vec<(u64, u64)> {
-        let todos_url = format!(
-            "{}/api/v4/todos?type=Issue&per_page=100",
-            self.base_url
-        );
         let events_url = format!(
             "{}/api/v4/events?action=commented&per_page=50",
             self.base_url
         );
-
-        let todos_fut = async {
-            let resp = self
-                .client
-                .get(&todos_url)
-                .header("PRIVATE-TOKEN", &self.token)
-                .send()
-                .await
-                .ok()?;
-            if !resp.status().is_success() {
-                return None;
-            }
-            resp.json::<Vec<GitLabTodo>>().await.ok()
-        };
+        let done_todos_url = format!(
+            "{}/api/v4/todos?type=Issue&state=done&per_page=50",
+            self.base_url
+        );
+        let pending_todos_url = format!(
+            "{}/api/v4/todos?type=Issue&state=pending&per_page=50",
+            self.base_url
+        );
 
         let events_fut = async {
             let resp = self
@@ -445,26 +437,41 @@ impl GitLabClient {
             resp.json::<Vec<GitLabUserEvent>>().await.ok()
         };
 
-        let (todos_opt, events_opt) = tokio::join!(todos_fut, events_fut);
+        let done_todos_fut = async {
+            let resp = self
+                .client
+                .get(&done_todos_url)
+                .header("PRIVATE-TOKEN", &self.token)
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Vec<GitLabTodo>>().await.ok()
+        };
+
+        let pending_todos_fut = async {
+            let resp = self
+                .client
+                .get(&pending_todos_url)
+                .header("PRIVATE-TOKEN", &self.token)
+                .send()
+                .await
+                .ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            resp.json::<Vec<GitLabTodo>>().await.ok()
+        };
+
+        let (events_opt, done_todos_opt, pending_todos_opt) =
+            tokio::join!(events_fut, done_todos_fut, pending_todos_fut);
+
         let mut refs: Vec<(u64, u64)> = Vec::new();
         let mut seen = std::collections::HashSet::new();
 
-        if let Some(todos) = todos_opt {
-            for todo in todos {
-                if todo.target_type != "Issue" {
-                    continue;
-                }
-                if let (Some(pid), Some(target)) = (
-                    todo.project.as_ref().and_then(|p| p.id),
-                    todo.target.as_ref(),
-                ) {
-                    if target.iid > 0 && seen.insert((pid, target.iid)) {
-                        refs.push((pid, target.iid));
-                    }
-                }
-            }
-        }
-
+        // Priority 1: Issues the user recently commented on (most active discussions!)
         if let Some(events) = events_opt {
             for ev in events {
                 if let (Some(pid), Some(note)) = (ev.project_id, ev.note) {
@@ -479,7 +486,30 @@ impl GitLabClient {
             }
         }
 
-        refs.truncate(40);
+        // Priority 2: Done Todos (when user views an @mention in GitLab web UI, GitLab marks the Todo done!)
+        let mut push_todos = |todos_opt: Option<Vec<GitLabTodo>>| {
+            if let Some(todos) = todos_opt {
+                for todo in todos {
+                    if todo.target_type != "Issue" {
+                        continue;
+                    }
+                    if let (Some(pid), Some(target)) = (
+                        todo.project.as_ref().and_then(|p| p.id),
+                        todo.target.as_ref(),
+                    ) {
+                        if target.iid > 0 && seen.insert((pid, target.iid)) {
+                            refs.push((pid, target.iid));
+                        }
+                    }
+                }
+            }
+        };
+
+        push_todos(done_todos_opt);
+        // Priority 3: Pending Todos
+        push_todos(pending_todos_opt);
+
+        refs.truncate(60);
         refs
     }
 

@@ -349,14 +349,14 @@ pub async fn run_single_poll(
             }
         }
         if cfg.rules.watch_participated {
-            // Refresh participated issue list every 5 minutes (or immediately on first run / new Todo)
+            // Refresh participated issue list every 2 minutes (or immediately on first run / new Todo)
             let need_refresh = {
                 let last_opt = *runtime.participated_refs_synced_at.read().await;
                 match last_opt {
                     None => true,
                     Some(ts) => {
                         !new_events.is_empty()
-                            || Utc::now() - ts > chrono::Duration::minutes(5)
+                            || Utc::now() - ts > chrono::Duration::minutes(2)
                     }
                 }
             };
@@ -371,12 +371,34 @@ pub async fn run_single_poll(
                 .map(|i| (i.project_id, i.iid))
                 .collect();
             let now_utc = Utc::now();
-            let refs_to_fetch: Vec<(u64, u64)> = runtime
+            let mut candidate_refs: Vec<(u64, u64)> = runtime
                 .participated_refs
                 .read()
                 .await
-                .iter()
-                .copied()
+                .clone();
+
+            // Also retain any recently active opened snapshots (updated within 14 days) so active
+            // discussions like #703 never drop out of monitoring even if pushed past top 50 events.
+            let mut recent_opened: Vec<((u64, u64), String)> = state
+                .issue_snapshots
+                .values()
+                .filter(|s| {
+                    s.state == "opened"
+                        && parse_utc(&s.updated_at)
+                            .map(|dt| now_utc - dt <= chrono::Duration::days(14))
+                            .unwrap_or(false)
+                })
+                .map(|s| ((s.project_id, s.iid), s.updated_at.clone()))
+                .collect();
+            recent_opened.sort_by(|a, b| b.1.cmp(&a.1));
+            for (pair, _) in recent_opened {
+                if !candidate_refs.contains(&pair) {
+                    candidate_refs.push(pair);
+                }
+            }
+
+            let refs_to_fetch: Vec<(u64, u64)> = candidate_refs
+                .into_iter()
                 .filter(|(pid, iid)| {
                     if existing_keys.contains(&(*pid, *iid)) {
                         return false;
@@ -392,7 +414,7 @@ pub async fn run_single_poll(
                     });
                     !stale_closed
                 })
-                .take(25)
+                .take(40)
                 .collect();
 
             if !refs_to_fetch.is_empty() {
