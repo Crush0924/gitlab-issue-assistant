@@ -18,6 +18,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_opener::OpenerExt;
 
 #[tauri::command]
 async fn get_config(runtime: State<'_, Arc<AppRuntime>>) -> Result<AppConfig, String> {
@@ -189,6 +190,102 @@ async fn send_system_notification_test(app: AppHandle) -> Result<(), String> {
         "🔔 GitLab Issue 助手 · 系统通知测试",
         "监听到新的 Issue 动态时，系统将在此处弹出原生桌面通知。",
     )
+}
+
+#[tauri::command]
+async fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    let trimmed = url.trim().to_string();
+    if !(trimmed.starts_with("http://") || trimmed.starts_with("https://")) {
+        return Err("仅支持打开 http/https 链接".to_string());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        // On Linux (especially inside AppImage), inherited LD_LIBRARY_PATH / GTK / QT env vars
+        // often break xdg-open or the target system browser. Spawn with a sanitized environment
+        // and fall back across common Linux desktop openers.
+        let url_clone = trimmed.clone();
+        let res = tokio::task::spawn_blocking(move || -> Result<(), String> {
+            use std::process::{Command, Stdio};
+
+            const SANITIZE_VARS: &[&str] = &[
+                "LD_LIBRARY_PATH",
+                "LD_PRELOAD",
+                "APPIMAGE",
+                "APPDIR",
+                "OWD",
+                "GTK_PATH",
+                "GDK_PIXBUF_MODULE_FILE",
+                "QT_PLUGIN_PATH",
+                "QML2_IMPORT_PATH",
+                "PYTHONHOME",
+                "PYTHONPATH",
+            ];
+
+            let candidates: &[(&str, &[&str])] = &[
+                ("xdg-open", &[]),
+                ("gio", &["open"]),
+                ("sensible-browser", &[]),
+                ("x-www-browser", &[]),
+                ("google-chrome", &[]),
+                ("chromium", &[]),
+                ("chromium-browser", &[]),
+                ("firefox", &[]),
+            ];
+
+            let mut last_err = String::new();
+            for (bin, prefix_args) in candidates {
+                let mut cmd = Command::new(bin);
+                for var in SANITIZE_VARS {
+                    cmd.env_remove(var);
+                }
+                for arg in *prefix_args {
+                    cmd.arg(arg);
+                }
+                cmd.arg(&url_clone)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+
+                match cmd.spawn() {
+                    Ok(mut child) => {
+                        // Brief check for immediate launcher failure (e.g. xdg-open exit code != 0)
+                        std::thread::sleep(std::time::Duration::from_millis(120));
+                        match child.try_wait() {
+                            Ok(Some(status)) if !status.success() => {
+                                last_err = format!("{bin} 退出码 {:?}", status.code());
+                                continue;
+                            }
+                            _ => return Ok(()),
+                        }
+                    }
+                    Err(e) => {
+                        last_err = format!("{bin}: {e}");
+                    }
+                }
+            }
+
+            Err(format!("未能调用系统浏览器打开链接（{last_err}）"))
+        })
+        .await
+        .map_err(|e| format!("打开链接任务异常: {e}"))?;
+
+        if res.is_ok() {
+            return Ok(());
+        }
+        // Final fallback to Tauri opener plugin
+        return app
+            .opener()
+            .open_url(&trimmed, None::<&str>)
+            .map_err(|e| format!("{}; opener: {e}", res.unwrap_err()));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        app.opener()
+            .open_url(&trimmed, None::<&str>)
+            .map_err(|e| format!("打开链接失败: {e}"))
+    }
 }
 
 #[tauri::command]
@@ -426,6 +523,7 @@ pub fn run() {
             test_gitlab_connection,
             send_dingtalk_test,
             send_system_notification_test,
+            open_external_url,
             fetch_my_issues,
         ])
         .run(tauri::generate_context!())
