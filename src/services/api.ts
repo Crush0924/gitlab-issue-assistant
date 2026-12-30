@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { message } from "antd";
 import type {
   AppConfig,
   DingTalkConfig,
@@ -46,9 +47,15 @@ export const api = {
     }),
   openExternalUrl: async (url: string) => {
     try {
-      await openUrl(url);
+      await invoke<void>("open_external_url", { url });
+      return;
     } catch {
-      window.open(url, "_blank", "noopener,noreferrer");
+      // Fallback to plugin-opener
+    }
+    try {
+      await openUrl(url);
+    } catch (err) {
+      message.error(`无法自动打开浏览器，请手动复制链接：${err}`);
     }
   },
 };
